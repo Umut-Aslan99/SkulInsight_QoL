@@ -481,9 +481,13 @@ the errors were in (the game's, SkulInsight's or another mod's).
 
 ## Coming next
 
-- **0.17 (this version):** online co-op as an open beta (Steam friends and matchmaking, two players; 3-4 players with
-  Steam friends as an experiment since 0.17.2), the report form in the game.
-- **0.17.x:** co-op fixes from the beta's reports, then 3-4 players through matchmaking too.
+- **0.18 (this version):** social co-op: a chat during play (Y), a sticker wheel (hold T), add a teammate as a Steam
+  friend (a matchmaking partner only once you both agree), hearts for good matchmaking partners, mute / block, a
+  search strip; balance modes chosen by your votes, co-op runs in the run history.
+- **0.19:** queue for matchmaking while you play a solo run, a duo save per slot, a Skul friends page (add players you
+  met without sharing Steam accounts); co-op fixes from your reports, 3-4 players through matchmaking.
+- **0.17:** online co-op as an open beta (Steam friends and matchmaking, two players; 3-4 players with Steam friends
+  as an experiment since 0.17.2), the report form in the game.
 - **0.16:** restart room, new daily points and the day's challenges, the settings page in groups, the changelog in
   the game, runs in your language.
 - **Next:** the Dark Mirror page. **Later:** skins for skulls from the daily achievements.
