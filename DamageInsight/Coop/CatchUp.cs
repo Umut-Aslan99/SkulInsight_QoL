@@ -52,6 +52,9 @@ public enum CatchUpStep
     Jump,
     /// <summary>Jumped to this spot <see cref="CatchUp.MaxJumps"/> times without arriving: stop trying (logged).</summary>
     GiveUp,
+    /// <summary>In a castle while the host is in a run this game didn't start or already left: wait there for the
+    /// host (SPECS_0.17.4 J: only a run start takes a game from its castle into a run).</summary>
+    WaitInCastle,
 }
 
 /// <summary>
@@ -69,6 +72,12 @@ public sealed class CatchUp
     private double _outSince = -1;
     private RunSpot? _jumpedTo;
     private int _jumps;
+    // The run the host's run start opened for this game (its seed), and the run this game was last seen in.
+    private int? _openRun, _inRun;
+
+    /// <summary>The host started a run with this seed (RunStart): this game may go into it from its castle, also by a
+    /// catch-up if its own start failed, until its run there ends.</summary>
+    public void RunStarted(int seed) => _openRun = seed;
 
     /// <param name="host">The host's last reported spot (null: none yet).</param>
     /// <param name="own">Where this game is.</param>
@@ -76,6 +85,22 @@ public sealed class CatchUp
     /// <param name="doorFromHere">A host door is queued that starts in this game's room (normal following).</param>
     public CatchUpStep Decide(RunSpot? host, RunSpot own, bool busy, bool doorFromHere, double now)
     {
+        if (!own.Castle)
+            _inRun = own.Seed;
+        else if (_inRun.HasValue)
+        {
+            // In a castle after a run: that run is over for this game. Umut 2026-11-28: "joining a run in progress
+            // shouldn't be possible" (8b2a6490 client, 11-25: its run ended, then the catch-up took it back into the
+            // host's chapter 14 with a castle character).
+            if (_openRun == _inRun)
+                _openRun = null;
+            _inRun = null;
+        }
+        if (host is { Castle: false } run && own.Castle && _openRun != run.Seed)
+        {
+            _outSince = -1;
+            return CatchUpStep.WaitInCastle;
+        }
         if (host == null || host.Value.SameRoom(own))
         {
             _outSince = -1;

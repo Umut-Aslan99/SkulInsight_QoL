@@ -6,7 +6,7 @@
     <Product>SkulInsight QoL</Product>
     <Description>Real damage numbers, a combat log with per-hit calculations and build planning for Skul: The Hero Slayer.</Description>
     <Authors>DocRun</Authors>
-    <Version>0.17.3</Version>
+    <Version>0.18.0</Version>
     <BepInExPluginGuid>docrun.skulinsight_qol</BepInExPluginGuid>
   </PropertyGroup>
 
@@ -35,6 +35,8 @@
     <EmbeddedResource Include="Codex\codex_content.*.json" LogicalName="DamageInsight.Codex.%(Filename).json" WithCulture="false" />
     <!-- Skul's Steam achievements in the game's 11 languages (tools/achievements/steam_table.py). -->
     <EmbeddedResource Include="Achievements\achievements.json" LogicalName="DamageInsight.Achievements.achievements.json" />
+    <!-- The co-op sticker wheel's own pixel art (tools/art/stickers.py, approved by Umut 2026-11-28; no game sprites). -->
+    <EmbeddedResource Include="Coop\Stickers\*.png" LogicalName="DamageInsight.Stickers.%(Filename).png" />
     <!-- Translations of the mod's texts, one file per language (English is the key). -->
     <EmbeddedResource Include="Lang\*.json" Exclude="Lang\template.json" LogicalName="DamageInsight.Lang.%(Filename).json" WithCulture="false" />
   </ItemGroup>

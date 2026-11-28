@@ -157,6 +157,21 @@ public enum MessageType : byte
     /// progress, a request for more or less enemy health, OK), when it changes, when someone joins and every 15 s.
     /// CoopPlayerNotes. A 0.17.0 game has no handler for it and drops it.</summary>
     PlayerNote = 52,
+    /// <summary>Anyone → everyone (relayed): this player's part of the co-op run for the run history (CoopRunMessages:
+    /// the run id, the part's JSON, deflated), at room changes (30 s apart at most) and at the run's end.
+    /// CoopRunJournal. An older game has no handler for it and drops it.</summary>
+    CoopRunPart = 53,
+    /// <summary>Anyone → everyone (relayed): a sticker above this player's head ([sticker u8], SocialRules.Stickers).
+    /// CoopSocial, 0.18.0 S3.</summary>
+    Sticker = 54,
+    /// <summary>Anyone → everyone (relayed): this player gave a teammate a heart ([receiver slot u8]); the toast and the
+    /// heart pop. The count itself lives on the server. CoopSocial, 0.18.0 S2.</summary>
+    PlayerHeart = 55,
+    /// <summary>Anyone → everyone (relayed): a chat line ([text str], 60 characters). Never logged. CoopSocial, 0.18.0 S4.</summary>
+    ChatLine = 56,
+    /// <summary>Anyone → everyone (relayed): "I'd share my Steam profile with slot N" ([target slot u8][on bool]); the add
+    /// button shows once both offered (matchmade partners). CoopSocial, 0.18.0 S1.</summary>
+    FriendOffer = 57,
 }
 
 /// <summary>Why the host refused a Hello (sent in Reject).</summary>

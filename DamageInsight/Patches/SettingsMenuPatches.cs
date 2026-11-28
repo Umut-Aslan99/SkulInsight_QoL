@@ -25,3 +25,16 @@ public static class PauseReturnPatch
         return !handled;
     }
 }
+
+/// <summary>The co-op chat line is open (or Esc closed it this frame): the pause key types / closes the chat and must
+/// not open the pause menu behind it (SPECS_0.18.0 S4).</summary>
+[HarmonyPatch(typeof(global::UI.Pause.PauseEventSystem), nameof(global::UI.Pause.PauseEventSystem.Run))]
+public static class PauseForChatPatch
+{
+    private static bool Prefix()
+    {
+        bool blocked = false;
+        Guard.Run("Co-op chat (pause)", () => blocked = CoopChat.BlocksPause);
+        return !blocked;
+    }
+}

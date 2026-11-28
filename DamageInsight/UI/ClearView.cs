@@ -36,6 +36,18 @@ public sealed class ClearView : MonoBehaviour
     private static readonly Dictionary<Projectile, SpriteRenderer[]> Projectiles = new();
     /// <summary>Co-op: the projectiles a teammate's copy fired here (faded to the teammate opacity too).</summary>
     private static readonly HashSet<Projectile> TeammateShots = new();
+    /// <summary>Co-op: operation runners a teammate's copy started here (the Genie's dash clones: Umut's pictures
+    /// 2026-11-26, COOP_LOG 74 A11) with their sprites; faded to the teammate opacity while they run.</summary>
+    private static readonly Dictionary<Characters.OperationRunner, SpriteRenderer[]> TeammateRunners = new();
+    private static readonly List<Characters.OperationRunner> RunnersGone = new();
+
+    /// <summary>A teammate copy's operation runner is running (Patches/FilmClutterPatches).</summary>
+    public static void TeammateRunner(Characters.OperationRunner runner)
+    {
+        if (runner == null || TeammateRunners.ContainsKey(runner) || TeammateRunners.Count > 200)
+            return;
+        TeammateRunners[runner] = runner.GetComponentsInChildren<SpriteRenderer>(true);
+    }
     private static readonly List<SpriteRenderer> Stale = new();
     private static readonly List<Projectile> Gone = new();
 
@@ -114,6 +126,23 @@ public sealed class ClearView : MonoBehaviour
                 float opacity = FilmClutter.IsTeammates(effect) ? mate : _opacity;
                 if (opacity < 0.999f)
                     Dim(effect.renderer, frame, opacity);
+            }
+            if (mate < 0.999f && TeammateRunners.Count > 0)
+            {
+                RunnersGone.Clear();
+                foreach (var pair in TeammateRunners)
+                {
+                    if (pair.Key == null || !pair.Key.gameObject.activeInHierarchy)
+                    {
+                        RunnersGone.Add(pair.Key); // ended (pooled runners come back for anyone: registered anew)
+                        continue;
+                    }
+                    foreach (var renderer in pair.Value)
+                        if (renderer != null)
+                            Dim(renderer, frame, mate);
+                }
+                foreach (var runner in RunnersGone)
+                    TeammateRunners.Remove(runner);
             }
             foreach (var pair in Projectiles)
             {

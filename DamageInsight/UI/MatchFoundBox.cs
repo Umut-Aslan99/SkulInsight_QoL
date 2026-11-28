@@ -101,7 +101,7 @@ public sealed class MatchFoundBox : MonoBehaviour
 
         Text(rect, Loc.T("Match found"), 30, Green).rectTransform.Place(24, 14, Width - 48, 40);
         _partner = Text(rect, "", 22, Ink);
-        _partner.richText = false; // a name is shown as typed
+        _partner.richText = true; // names are wrapped in <noparse> (shown as typed); the hearts count is coloured
         _partner.rectTransform.Place(24, 60, Width - 48, 30);
         _details = Text(rect, "", 17, Dim);
         _details.rectTransform.Place(24, 94, Width - 48, 26);
@@ -121,7 +121,17 @@ public sealed class MatchFoundBox : MonoBehaviour
     {
         _shownState = client.State;
         var match = client.Match;
-        string names = string.Join(", ", match.Partners.Select(p => p.Name));
+        // their public hearts (S2): asked once per partner, shown when the server answered
+        var matchmaking = Coop.CoopRuntime.Instance?.Matchmaking;
+        string names = string.Join(", ", match.Partners.Select(p =>
+        {
+            if (matchmaking == null || Plugin.CoopHearts?.Value == false || !ulong.TryParse(p.SteamId, out ulong id))
+                return Coop.Social.SocialRules.NoTags(p.Name);
+            matchmaking.WantHearts(new[] { id });
+            int hearts = matchmaking.HeartsOf(id);
+            string name = Coop.Social.SocialRules.NoTags(p.Name);
+            return hearts > 0 ? name + "  <color=#E5626A>" + Loc.P("{0} heart", "{0} hearts", hearts) + "</color>" : name;
+        }));
         _partner.text = Loc.F("Partner: {0}", names);
         int ping = client.CheckedPing >= 0 ? client.CheckedPing : match.EstimatedPing;
         string mode = ModeText(match.Mode, match.Level);

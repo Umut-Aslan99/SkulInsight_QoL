@@ -46,6 +46,9 @@ public class Plugin : BaseUnityPlugin
     internal static ConfigEntry<bool> CoopTeammateScreenEffects;
     internal static ConfigEntry<bool> CoopEnemyShotOutline, CoopOwnShotOutline;
     internal static ConfigEntry<float> CoopEnemyHealth;
+    internal static ConfigEntry<bool> CoopEnemyHealthAuto;
+    internal static ConfigEntry<string> CoopBalanceMode;
+    internal static ConfigEntry<DamageInsight.Crash.RunLogsChoice> CoopBalanceSurvey;
     internal static ConfigEntry<float> CoopDoorVoteSeconds;
     internal static ConfigEntry<float> CoopRewardWaitSeconds;
     internal static ConfigEntry<string> CoopBalanceText;
@@ -55,6 +58,9 @@ public class Plugin : BaseUnityPlugin
     internal static ConfigEntry<bool> CoopConnectionBox;
     internal static ConfigEntry<bool> CoopDetailedLog;
     internal static ConfigEntry<bool> CoopMenuButton, CoopFriendsCanJoin;
+    // 0.18.0 social co-op (docs/coop/SPECS_0.18.0.md)
+    internal static ConfigEntry<bool> CoopSteamFriendButtons, CoopHearts, CoopChat, CoopStickers, CoopShowStickers, CoopQueueStrip, CoopAutoRequeue;
+    internal static ConfigEntry<KeyboardShortcut> CoopChatKey, CoopStickerKey;
     internal static ConfigEntry<int> CoopMaxPlayers;
     internal static ConfigEntry<KeyboardShortcut> CoopWindowKey;
     internal static ConfigEntry<bool> CoopMatchmaking, CoopCanHost;
@@ -86,8 +92,10 @@ public class Plugin : BaseUnityPlugin
     internal static ConfigEntry<bool> PickupPreview;
     internal static ConfigEntry<bool> CombatLogCalculations;
     internal static ConfigEntry<bool> CombatLogToFile;
+    internal static ConfigEntry<bool> CombatLogClearEachRun;
     internal static ConfigEntry<bool> CooldownTicker;
     internal static ConfigEntry<float> CooldownTickerOpacity;
+    internal static ConfigEntry<bool> CooldownTickerUnit;
     internal static ConfigEntry<bool> CodexEnabled;
     internal static ConfigEntry<KeyboardShortcut> CodexKey;
     internal static ConfigEntry<bool> CodexRecordFights;
@@ -202,6 +210,25 @@ public class Plugin : BaseUnityPlugin
             "Co-op: a Co-op button in the pause menu (below Mods) that opens the Co-op window: host, invite friends, leave, the players.");
         CoopWindowKey = Config.Bind("Coop", "WindowKey", new KeyboardShortcut(UnityEngine.KeyCode.F3),
             "Co-op: opens and closes the Co-op window.");
+        // 0.18.0 social co-op (Umut 2026-11-28: keys T = sticker wheel, Y = chat; Steam accounts never leak to strangers)
+        CoopSteamFriendButtons = Config.Bind("Coop", "SteamFriendButtons", true,
+            "Co-op: an add-friend button on each teammate's row in the Co-op window. With a matchmade partner it shows only after both of you agreed to share your Steam profiles.");
+        CoopHearts = Config.Bind("Coop", "Hearts", true,
+            "Co-op matchmaking: give your partner a heart (once per match) and see how many hearts players got. Hearts are counted on the daily run server.");
+        CoopChat = Config.Bind("Coop", "Chat", true,
+            "Co-op: a short chat with your teammates during the game (60 characters a line). Off: you neither see nor send lines.");
+        CoopChatKey = Config.Bind("Coop", "ChatKey", new KeyboardShortcut(UnityEngine.KeyCode.Y),
+            "Co-op: opens the chat line; Enter sends, Esc closes.");
+        CoopStickers = Config.Bind("Coop", "Stickers", true,
+            "Co-op: the sticker wheel (hold its key, point at a sticker, let go): the sticker shows above your head for everyone.");
+        CoopStickerKey = Config.Bind("Coop", "StickerKey", new KeyboardShortcut(UnityEngine.KeyCode.T),
+            "Co-op: hold to open the sticker wheel.");
+        CoopShowStickers = Config.Bind("Coop", "ShowStickers", true,
+            "Co-op: show your teammates' stickers above their heads.");
+        CoopQueueStrip = Config.Bind("Coop", "QueueStrip", true,
+            "Co-op matchmaking: while you search, a small strip at the top of the screen shows the search time, with a button to stop; the Co-op window can be closed.");
+        CoopAutoRequeue = Config.Bind("Coop", "AutoRequeue", true,
+            "Co-op matchmaking: when a match falls through (your partner declined, did not answer or the connection failed), search again by itself.");
         CoopFriendsCanJoin = Config.Bind("Coop", "FriendsCanJoin", true,
             "Co-op, when you host: your Steam friends can join from their friends list (Join game). Off: only friends you invite.");
         CoopMaxPlayers = Config.Bind("Coop", "MaxPlayers", 4, new ConfigDescription(
@@ -239,8 +266,15 @@ public class Plugin : BaseUnityPlugin
             "Co-op: your teammates' moves and quintessences may shake your camera, flash or darken your screen, zoom and make your controller rumble. Off: only your own do.");
         // Umut 2026-11-21: "1.6x for 2 players felt too weak"; a slider 1.5-3x, default 2x, live on both games.
         // Umut 2026-11-23: up to 4.5x (the 0.17.0 range is kept in docs/coop/BALANCE_BACKUP.md).
+        CoopBalanceMode = Config.Bind("Coop", "BalanceMode", Coop.Rules.BalanceModes.Flat, new ConfigDescription(
+            "Co-op (host): how enemy health changes over the run, on top of the enemy health slider: Steady, Rising, Gentle start, Steep climb, Big fights, or random (nobody knows which until the run's survey). A change during a run applies from the next run.",
+            new AcceptableValueList<string>(System.Linq.Enumerable.ToArray(Coop.Rules.BalanceModes.Choices))));
+        CoopBalanceSurvey = Config.Bind("Coop", "BalanceSurvey", DamageInsight.Crash.RunLogsChoice.Ask,
+            "Co-op: after each co-op run a small window asks how the run's balance felt (a rating, each chapter too easy or too hard, your favourite mode). The answers help choose the best balance for everyone.");
+        CoopEnemyHealthAuto = Config.Bind("Coop", "EnemyHealthAuto", true,
+            "Co-op, when you host: enemy health is 2x with two players, 3x with three and 4x with four, until you move the enemy health arrows in the Co-op window. Turn it on again to go back to that.");
         CoopEnemyHealth = Config.Bind("Coop", "EnemyHealth", 2f, new ConfigDescription(
-            "Co-op, when you host: how much health enemies have with two players (2x = twice their own). Elites and bosses get a little more, three or four players more again. A change counts at once, for everyone and for enemies already there.",
+            "Co-op, when you host: enemy health for the whole group, every enemy alike (2x = twice their own health; 4x is about four players' worth). A change counts at once, for everyone and for enemies already there.",
             new AcceptableValueRange<float>(DamageInsight.Coop.Rules.BalanceSettings.MinTwoPlayers, DamageInsight.Coop.Rules.BalanceSettings.MaxTwoPlayers)));
         CoopDoorVoteSeconds = Config.Bind("Coop", "DoorVoteSeconds", 10f, new ConfigDescription(
             "Co-op, when you host: how long the others have to pick a door after the first player picked one. Then the picks made so far decide.",
@@ -329,6 +363,8 @@ public class Plugin : BaseUnityPlugin
             "Record how every hit's number came about (stats, items, inscriptions, dark abilities, crits, debuffs); hover a log line to see it.");
         CombatLogToFile = Config.Bind("Combat Log", "SaveToFile", true,
             "Also write every hit (with its calculation) to BepInEx\\DamageInsight\\CombatLogs, one file per game session (the newest 30 are kept).");
+        CombatLogClearEachRun = Config.Bind("Combat Log", "ClearEachRun", true,
+            "Start the combat log empty when a new run begins, so All rooms shows this run only. Off: it keeps every run until you press Clear.");
         MiniLogEnabled = Config.Bind("Mini Log", "Enabled", false,
             "Show a few log lines above the minimap. Can also be toggled in the combat log window.");
         MiniLogLines = Config.Bind("Mini Log", "Lines", 4, "Number of lines (1-8).");
@@ -341,6 +377,8 @@ public class Plugin : BaseUnityPlugin
             "Show the remaining seconds on the skill, swap, quintessence, item and ability icons (83s, 2m+, 10m). Cooldown speed bonuses are included.");
         CooldownTickerOpacity = Config.Bind("Cooldown Ticker", "Opacity", 0.55f,
             "Opacity of the numbers (0-1).");
+        CooldownTickerUnit = Config.Bind("Cooldown Ticker", "ShowSecondsUnit", false,
+            "Show a unit after the seconds (83s). Off: only the number (83), which fits small icons better.");
 #if !THUNDERSTORE
         AutoUpdate = Config.Bind("General", "AutoUpdate", true,
             "At every start, look on Thunderstore for a newer SkulInsight QoL and install it; it runs from the next start. In an " +
@@ -512,6 +550,7 @@ public class Plugin : BaseUnityPlugin
         gameObject.AddComponent<DamageInsight.UI.CoopConflictNotice>(); // other co-op mods / missing co-op part (COOP_LOG 73)
         gameObject.AddComponent<DamageInsight.UI.ReportWindow>();
         gameObject.AddComponent<DamageInsight.Crash.RunLogs>();
+        gameObject.AddComponent<DamageInsight.Crash.BalanceSurvey>();
         DamageInsight.Codex.CodexReset.RunIfRequested(); // a requested reset happens before anything reads the Codex
         DamageInsight.Codex.CodexMigrations.Run(); // before anything reads the saved moves and films
         gameObject.AddComponent<DamageInsight.Codex.CodexWindow>();

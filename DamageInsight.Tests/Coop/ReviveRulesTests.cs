@@ -185,6 +185,54 @@ public class ReviveRulesTests
     }
 
     [Fact]
+    public void After_everyone_fell_the_castle_gives_no_health_and_the_next_run_starts_fresh()
+    {
+        // COOP_LOG 74 A10: run over, then the castle (no enemies) stood everyone up with 10 % after the game had
+        // healed them: 16/150 in the castle
+        var (party, rules) = Fight(2);
+        rules.OnDowned(0, 1);
+        rules.TryRevive(1, 0, 3);
+        rules.OnDowned(0, 5);
+        rules.OnDowned(1, 6);
+        Assert.True(rules.IsRunOver);
+        Events(rules);
+        rules.OnRoomStarted(9, hasEnemies: false, now: 20); // the castle as a calm "room"
+        Assert.Empty(Events(rules));
+        rules.NewRun();
+        Assert.False(rules.IsRunOver);
+        Assert.False(party.IsDown(0));
+        Assert.False(party.IsDown(1));
+        Assert.Empty(Events(rules));
+        rules.OnRoomStarted(10, hasEnemies: true, now: 30);
+        rules.OnDowned(1, 31); // the next run's downs work again
+        Assert.True(rules.CanBeRevived(1));
+        Assert.Equal(ReviveEventKind.Downed, Assert.Single(Events(rules)).Kind);
+    }
+
+    [Fact]
+    public void A_rejoined_down_player_is_announced_again_with_the_same_kind()
+    {
+        // COOP_LOG 74 A8 (#10 #11): UBDuck, down until the room is cleared, dropped, rejoined and played on; his
+        // second "I went down" was ignored and the others saw his copy stand at 0 HP
+        var (party, rules) = Fight(3);
+        rules.OnDowned(2, 1);
+        rules.TryRevive(1, 2, 3);
+        rules.OnDowned(2, 10); // the room's revive is used: down until the room is cleared
+        Events(rules);
+        party.Leave(2);
+        Assert.False(rules.Reannounce(2, 12)); // gone: nothing to say
+        party.Join(2);
+        Assert.True(rules.Reannounce(2, 13));
+        var again = Events(rules);
+        Assert.Single(again);
+        Assert.Equal(ReviveEventKind.Downed, again[0].Kind);
+        Assert.Equal(2, again[0].Slot);
+        Assert.False(again[0].CanBeRevived);
+        Assert.False(rules.Reannounce(1, 14)); // up: nothing to say
+        Assert.Empty(Events(rules));
+    }
+
+    [Fact]
     public void The_hold_finishes_after_three_seconds_next_to_the_head()
     {
         var hold = new ReviveHold(new ReviveSettings());

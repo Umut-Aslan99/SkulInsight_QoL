@@ -45,7 +45,7 @@ public static class CooldownTickerPatch
             if (icon == null || !icon.gameObject.activeSelf)
                 continue;
             IAbilityInstance instance = NextWithIcon(____character, ref index);
-            string text = enabled && instance != null ? CooldownFormat.Format(CooldownReader.Remaining(instance)) : "";
+            string text = enabled && instance != null ? CooldownFormat.Format(CooldownReader.Remaining(instance), Plugin.CooldownTickerUnit?.Value == true) : "";
             CooldownLabel.Set(icon.transform, text, icon._stackText != null ? icon._stackText.font : null);
         }
     }
@@ -87,7 +87,7 @@ public static class SkillCooldownTickerPatch
                 && cooldown.time != null && cooldown.remainPercent > 0.001f)
                 seconds = CooldownFormat.RealSeconds(cooldown.time.remainTime, cooldown.time.GetCooldownSpeed());
             var font = __instance._remainStreaks != null ? __instance._remainStreaks.font : null;
-            CooldownLabel.Set(__instance._cooldownMask.transform, CooldownFormat.Format(seconds), font);
+            CooldownLabel.Set(__instance._cooldownMask.transform, CooldownFormat.Format(seconds, Plugin.CooldownTickerUnit?.Value == true), font);
         }
         catch (System.Exception e)
         {
@@ -118,7 +118,7 @@ public static class SwapCooldownTickerPatch
             if (Plugin.CooldownTicker.Value && ____character != null && ____weaponInventory != null && ____weaponInventory.next != null)
                 seconds = CooldownFormat.RealSeconds(____weaponInventory._remainCooldown, ____character.stat.GetSwapCooldownSpeed());
             var streaks = ____skills != null && ____skills.Length > 0 && ____skills[0] != null ? ____skills[0]._remainStreaks : null;
-            CooldownLabel.Set(____changeWeaponCooldown.transform, CooldownFormat.Format(seconds), streaks != null ? streaks.font : null);
+            CooldownLabel.Set(____changeWeaponCooldown.transform, CooldownFormat.Format(seconds, Plugin.CooldownTickerUnit?.Value == true), streaks != null ? streaks.font : null);
         }
         catch (System.Exception e)
         {

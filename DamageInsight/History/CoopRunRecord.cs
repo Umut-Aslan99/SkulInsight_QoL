@@ -331,6 +331,14 @@ public sealed class CoopRunRecord
     public int Self = -1;
     /// <summary>The highest room index the party reached.</summary>
     public int Rooms;
+    /// <summary>The run's balance mode (BalanceModes id, the host's; "" = unknown or an older host) and whether the
+    /// host drew it at random, unseen until the survey (docs/coop/BALANCE_VOTE.md).</summary>
+    public string Balance = "";
+    public bool Blind;
+    /// <summary>This game's own survey answer after the run (-1 = none) and its favourite mode ("" = none). Each
+    /// player's own: never taken from another game's record.</summary>
+    public int Rating = -1;
+    public string Favourite = "";
 
     public readonly List<CoopPlayer> Players = new();
     /// <summary>Every player's part by slot (the local one too: its run is the run file's record).</summary>
@@ -490,6 +498,9 @@ public sealed class CoopRunRecord
         DarkMirror |= other.DarkMirror;
         Level = Math.Max(Level, other.Level);
         Rooms = Math.Max(Rooms, other.Rooms);
+        if (Balance.Length == 0 && other.Balance.Length > 0)
+            Balance = other.Balance;
+        Blind |= other.Blind;
         if (Rank(other.Result) > Rank(Result))
             Result = other.Result;
         MergePlayers(other.Players);
@@ -570,6 +581,10 @@ public sealed class CoopRunRecord
           .Append(",\"level\":").Append(Level)
           .Append(",\"self\":").Append(Self)
           .Append(",\"rooms\":").Append(Rooms)
+          .Append(",\"balance\":").Append(Q(Balance))
+          .Append(",\"blind\":").Append(Blind ? "true" : "false")
+          .Append(",\"rating\":").Append(Rating)
+          .Append(",\"favourite\":").Append(Q(Favourite))
           .Append(",\"shrunk\":").Append(Shrunk ? "true" : "false");
         sb.Append(",\n\"players\":[").Append(string.Join(",", Players.OrderBy(p => p.Slot).Select(p => "\n " + p.ToJson()))).Append(']');
         sb.Append(",\n\"parts\":[").Append(string.Join(",", Parts.OrderBy(p => p.Key).Select(p =>
@@ -603,6 +618,10 @@ public sealed class CoopRunRecord
             Level = (int)n.Num("level"),
             Self = (int)n.Num("self", -1),
             Rooms = (int)n.Num("rooms"),
+            Balance = n.Str("balance") ?? "",
+            Blind = n.Bool("blind"),
+            Rating = (int)n.Num("rating", -1),
+            Favourite = n.Str("favourite") ?? "",
             Shrunk = n.Bool("shrunk"),
         };
         foreach (var p in n.List("players"))

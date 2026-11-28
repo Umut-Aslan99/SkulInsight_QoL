@@ -10,6 +10,13 @@ side if you use them, and only goes online if you turn on the daily run or the o
 the **rewards** (0.15): optional, on by default, and one switch at the top of the settings turns them off. Every
 feature can be switched off in the game: pause (Esc) → **SkulInsight QoL**.
 
+> **Version 0.18: social co-op.** A **chat** during play (**Y**), a **sticker wheel** (hold **T**) with stickers above your
+> head, **add a teammate as a Steam friend** (with a matchmaking partner only once you both agree), **hearts** for
+> good matchmaking partners, **mute / block**, and a search strip so the Co-op window can stay closed while you
+> search. Also inside: the 0.17.4 fixes (items after a revive, rejoining while down, enemies summoned twice), one
+> enemy health number for the whole group, **balance modes** and a short survey after each co-op run, co-op runs in
+> the run history (Party tab).
+>
 > **Version 0.17: online co-op (open beta).** Play a run **together**: with a Steam friend (invite from the
 > **Co-op** window, F3) or with anyone through **matchmaking**. Off by default: pause (Esc) → SkulInsight QoL →
 > **Online co-op (open beta)**, then restart the game. One run in the host's world: enemies, bosses, room clears and
@@ -511,10 +518,12 @@ The same settings are in the settings file (created on the first start):
   are very welcome (see *All game languages*). The config file and the developer tools stay English.
 
 ## Roadmap
-- **0.17 (this version):** online co-op as an open beta (Steam friends and matchmaking, two players; 3-4 players
-  with Steam friends as an experiment since 0.17.2)
-- **0.17.x:** co-op fixes from the beta's reports (enemies only one player sees, NPC rewards per player, effects
-  drawn too strong), then 3-4 players through matchmaking too
+- **0.18 (this version):** social co-op: chat, sticker wheel, Steam friends, hearts, mute / block, a search strip;
+  balance modes chosen by your votes, co-op runs in the run history
+- **0.17:** online co-op as an open beta (Steam friends and matchmaking, two players; 3-4 players with Steam friends
+  as an experiment since 0.17.2)
+- **0.19:** queue for matchmaking while you play a solo run, a duo save per slot, a Skul friends page (add players
+  you met without sharing Steam accounts); co-op fixes from your reports, 3-4 players through matchmaking
 - **0.16:** restart room, new daily points and the day's challenges, the settings page in groups, the changelog in
   the game, runs in your language
 - **Next:** the Dark Mirror page (levels 0–10 with the game's values, Darktech machines, fragments, the hidden boss)

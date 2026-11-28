@@ -46,7 +46,7 @@ public static class CooldownLabel
         text.raycastTarget = false;
         text.enableAutoSizing = true;
         text.fontSizeMin = 4;
-        text.fontSizeMax = 40;
+        text.fontSizeMax = 30; // a little smaller (Tythos 2026-11-13); was 40
         text.margin = new Vector4(1, 1, 1, 1);
         text.color = new Color(1f, 1f, 1f, Mathf.Clamp01(Plugin.CooldownTickerOpacity.Value));
         text.outlineWidth = 0.25f;

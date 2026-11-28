@@ -16,11 +16,15 @@ public struct HostRules
     public string Balance;
     public float HoldSeconds, Reach, ReviveHealth, RoomClearHealth;
     public int RevivesPerRoom;
+    /// <summary>The run's balance mode and whether it is blind (optional tail, 0.17.4).</summary>
+    public string Mode;
+    public bool Blind;
 
     public static HostRules From(BalanceSettings balance, ReviveSettings revive) => new()
     {
         Balance = balance.ToText(), HoldSeconds = revive.HoldSeconds, Reach = revive.Reach,
         ReviveHealth = revive.ReviveHealth, RoomClearHealth = revive.RoomClearHealth, RevivesPerRoom = revive.RevivesPerRoom,
+        Mode = balance.Mode, Blind = balance.Blind,
     };
 
     /// <summary>Puts these numbers into the rules' settings (clamped there). False: the balance text was not readable
@@ -33,6 +37,8 @@ public struct HostRules
         revive.RoomClearHealth = RoomClearHealth;
         revive.RevivesPerRoom = RevivesPerRoom;
         revive.Clamp();
+        balance.Mode = BalanceModes.IsMode(Mode) ? Mode : BalanceModes.Flat; // an older host: Steady
+        balance.Blind = Blind;
         return balance.TryParse(Balance ?? "");
     }
 }
@@ -47,6 +53,8 @@ public static class HostRulesMessages
         w.WriteByte(Percent(m.ReviveHealth));
         w.WriteByte((byte)Math.Max(0, Math.Min(255, m.RevivesPerRoom)));
         w.WriteByte(Percent(m.RoomClearHealth));
+        w.WriteString(m.Mode ?? BalanceModes.Flat, 24); // optional tail (0.17.4): older readers stop before it
+        w.WriteBool(m.Blind);
     }
 
     public static bool TryRead(NetReader r, out HostRules m)
@@ -62,6 +70,12 @@ public static class HostRulesMessages
             m.ReviveHealth = r.ReadByte() / 100f;
             m.RevivesPerRoom = r.ReadByte();
             m.RoomClearHealth = r.ReadByte() / 100f;
+            m.Mode = BalanceModes.Flat;
+            if (r.Remaining > 0)
+            {
+                m.Mode = r.ReadString();
+                m.Blind = r.Remaining > 0 && r.ReadBool();
+            }
             return true;
         }
         catch (Exception)

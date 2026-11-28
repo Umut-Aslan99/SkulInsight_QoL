@@ -17,6 +17,14 @@ public static class Changelog
     /// <summary>The versions and their highlights (English keys, translated here), newest first.</summary>
     public static List<(string version, string[] lines)> Versions() => new()
     {
+        ("0.18.0", new[]
+        {
+            Loc.T("Co-op chat: press Y during play, type, Enter sends (60 characters a line). Every script works, also Chinese, Japanese and Korean."),
+            Loc.T("Sticker wheel: hold T, point the mouse at a sticker, let go: it pops above your head for everyone."),
+            Loc.T("Co-op window: add a teammate as a Steam friend (a matchmaking partner only once you both agree), give a good matchmaking partner a heart, mute or block a player."),
+            Loc.T("Matchmaking: a strip at the top shows your search while the Co-op window is closed, and a match that falls through searches again by itself."),
+            Loc.T("Also inside: co-op fixes (items after a revive, rejoining while down, enemies summoned twice), one enemy health number for the whole group, balance modes with a short survey after each co-op run, and co-op runs in the run history."),
+        }),
         ("0.17.3", new[]
         {
             Loc.T("Fixed: in co-op, your own inscriptions sometimes never took effect (the game refused to load them a second time), so their bonuses were missing for the whole run."),

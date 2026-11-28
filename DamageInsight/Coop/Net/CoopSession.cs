@@ -508,8 +508,24 @@ public sealed class CoopSession : ITransportListener
         _send.WriteString(Options.ModListHash, Protocol.MaxVersionBytes);
         _send.WriteString(name, Protocol.MaxNameBytes);
         _send.WriteUInt64(Options.PlayerId);
+        // optional tail (0.17.4): [in a run bool][seed int]; an older host doesn't read it
+        if (Options.RunSeed != null)
+        {
+            int? seed = Options.RunSeed();
+            _send.WriteBool(seed.HasValue);
+            _send.WriteInt32(seed ?? 0);
+        }
         SendRaw(_host, _send.ToSegment(), Delivery.Reliable);
     }
+
+    /// <summary>
+    /// The host's side, for a player coming back to their kept slot while this host is in a run: only a game still in
+    /// this run may (SPECS_0.17.4 J, Umut 2026-11-28: "co-op should only be possible through the castle"). A game that
+    /// restarted comes from its castle (or another run) with its own save's character and gear (Tythos: "you keep your
+    /// character and equipment from your last run"). Unknown on either side (an older game's Hello): let in, as before.
+    /// </summary>
+    public static bool RejoinFromOutsideTheRun(int? hostRun, bool told, bool inRun, int seed) =>
+        hostRun.HasValue && told && (!inRun || seed != hostRun.Value);
 
     private void OnHello(Peer p)
     {
@@ -523,6 +539,9 @@ public sealed class CoopSession : ITransportListener
         string modList = _reader.ReadString(Protocol.MaxVersionBytes);
         string name = _reader.ReadString(Protocol.MaxNameBytes);
         ulong playerId = _reader.ReadUInt64();
+        bool toldRun = _reader.Remaining >= 5;
+        bool inRun = toldRun && _reader.ReadBool();
+        int runSeed = toldRun ? _reader.ReadInt32() : 0;
 
         if (p.Player != null)
         {
@@ -562,6 +581,12 @@ public sealed class CoopSession : ITransportListener
         // A player who dropped comes back to their kept slot also during a run (package DC).
         else if (reserved < 0 && !AcceptingPlayers)
             reason = RejectReason.NotAccepting;
+        // REVIEW(fable): SPECS_0.17.4 J. A rejoin during a run only from a game still in this run (not one restarted).
+        else if (reserved >= 0 && !AcceptingPlayers && RejoinFromOutsideTheRun(Options.RunSeed?.Invoke(), toldRun, inRun, runSeed))
+        {
+            reason = RejectReason.NotAccepting;
+            detail = inRun ? FormattableString.Invariant($"rejoin from another run (seed {runSeed})") : "rejoin from a castle during the run";
+        }
         // REVIEW(fable): matchmaking (package MM): only the matched players may join; others get NotAccepting.
         else if (Admit != null && !Admit(p.Id, playerId))
             reason = RejectReason.NotAccepting;
@@ -980,6 +1005,11 @@ public sealed class SessionOptions
 
     public bool RequireSameModVersion { get; set; } = true;
     public bool RequireSameModList { get; set; } = true;
+
+    /// <summary>This game's run right now: its seed, or null in a castle / on the title screen (null function =
+    /// unknown). A client sends it in its Hello; a host in a run lets a rejoin in only from a game in the same run
+    /// (SPECS_0.17.4 J: a game restarted after a crash comes from its castle with its own save's character).</summary>
+    public Func<int?> RunSeed { get; set; }
 
     /// <summary>Ping/pong pairs each <see cref="NetClock"/> keeps.</summary>
     public int ClockWindow { get; set; } = NetClock.DefaultWindow;

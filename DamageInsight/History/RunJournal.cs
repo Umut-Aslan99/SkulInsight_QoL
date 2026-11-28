@@ -53,6 +53,65 @@ public static class RunJournal
     private static string _lastAttacker = "", _lastAttackerId = "";
     private static float _lastAttackerAt = -100f;
 
+    /// <summary>A co-op run is ending (its result is set, its file not yet written): the co-op recorder adds its end
+    /// (Coop/CoopRunJournal, SPECS_0.17.4 K).</summary>
+    internal static event Action<RunRecord> Ending;
+
+    private static RunRecord _lastEnded;
+
+    /// <summary>The run's co-op data changed: write it with the next save.</summary>
+    internal static void Touch()
+    {
+        if (_run != null)
+            _dirty = true;
+    }
+
+    /// <summary>The player's damage in this run so far (the run's damage table).</summary>
+    internal static double DealtSoFar => DamageCounter.Rows().Sum(r => r.Amount);
+
+    /// <summary>
+    /// A teammate's part of co-op run <paramref name="coopId"/> came in: merged into the run being recorded, or into the
+    /// run that just ended (the last parts come right after the end), which is written again. False: no such run here.
+    /// </summary>
+    internal static bool MergeCoopPart(string coopId, CoopPart part)
+    {
+        if (_run?.Coop is { } live && live.Id == coopId)
+        {
+            if (live.MergePart(part))
+                _dirty = true;
+            return true;
+        }
+        if (_lastEnded?.Coop is { } ended && ended.Id == coopId)
+        {
+            if (ended.MergePart(part) && Write(_lastEnded))
+                UpdateIndex(_lastEnded);
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// This player's survey answer about co-op run <paramref name="coopId"/> (Crash/BalanceSurvey, after the run): kept on
+    /// its record for the Party tab. False: no such run here (the survey comes after the end, so mostly the ended run).
+    /// </summary>
+    internal static bool SetCoopSurvey(string coopId, int rating, string favourite)
+    {
+        var run = _lastEnded?.Coop?.Id == coopId ? _lastEnded : _run?.Coop?.Id == coopId ? _run : null;
+        if (run == null || string.IsNullOrEmpty(coopId))
+            return false;
+        run.Coop.Rating = rating;
+        run.Coop.Favourite = favourite ?? "";
+        Plugin.Log.LogInfo($"[Coop] run history: survey answer kept on run {coopId} (rating {rating}, favourite {(favourite is { Length: > 0 } f ? f : "-")})");
+        if (run == _lastEnded)
+        {
+            if (Write(_lastEnded))
+                UpdateIndex(_lastEnded);
+        }
+        else
+            _dirty = true;
+        return true;
+    }
+
     public static void Attach()
     {
         DamageLog.Recorded += OnRecord;
@@ -64,6 +123,7 @@ public static class RunJournal
     {
         Save();
         Reset();
+        _lastEnded = null;
         _index = null;
         _loaded = null;
         Version++;
@@ -635,7 +695,14 @@ public static class RunJournal
         }
         if (result != RunResult.Abandoned)
             run.Picture = SavePicture(run.Id, result == RunResult.Death);
+        _lastEnded = run;
         Save(force: true);
+        if (run.Coop != null && Ending != null)
+        {
+            // after the save: the part it sends has the final damage table and build; written again with the end
+            DamageInsight.Patches.Guard.Run("Run history: co-op end", () => Ending(run));
+            Write(run);
+        }
         Safe(() => { if (File.Exists(OpenMarker)) File.Delete(OpenMarker); return 0; });
         KilledThisRun.Clear();
         UpdateIndex(run);

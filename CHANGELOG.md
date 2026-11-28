@@ -1,5 +1,67 @@
 # Changelog
 
+## 0.18.0 (social co-op; holds 0.17.4 below)
+
+New in co-op:
+- **Chat:** press **Y** during play, type, Enter sends (60 characters a line, one line a second). The last lines show
+  at the left edge and fade. Every script works (Chinese, Japanese, Korean, Cyrillic, ...): the game loads your
+  system's fonts for characters its own fonts lack. Lines go to your teammates only and are never logged.
+- **Sticker wheel:** hold **T**, point the mouse at one of 8 stickers (or press 1-8), let go: it pops above your head
+  for everyone. Own pixel art: thumbs up, a bony heart, Go!, GG, Wait, Help!, oops, a tear.
+- **Steam friends:** an add-friend button on each teammate's row in the Co-op window. With a matchmaking partner it
+  appears only after **both** of you pressed "share Steam profile": strangers never see your Steam account otherwise.
+  Teammates from a friend's lobby go into Steam's "Recent players"; matchmaking partners don't.
+- **Hearts:** give your matchmaking partner a heart (once per match); everyone's hearts show on their row and in the
+  "match found" box. A good partner is remembered by the hearts they got.
+- **Mute and block** on each teammate's row: mute hides their chat and stickers; block also makes matchmaking never
+  pair you again. The Co-op window lists the players you blocked, with Unblock.
+- **Searching is easier:** a small strip at the top shows the search while the Co-op window is closed (Stop button),
+  and a match that falls through (no connection, the partner's game never came up) searches again by itself. Two
+  players whose matches keep falling through are kept apart for a while when others are searching.
+- Privacy: your co-op run history keeps a key for each teammate instead of their Steam id. Hearts and blocks use a
+  key made from the Steam id with a secret of the server; no Steam id is stored for them.
+- Settings for every part (Co-op: Steam friend buttons, Hearts, Chat, Chat key, Sticker wheel, Sticker key,
+  Teammates' stickers, Search strip, Search again by itself).
+
+## 0.17.4 (released inside 0.18.0; from all 82 co-op run logs since 0.17.3, tickets #7-#11, Tythos's list)
+
+Co-op fixes:
+- **Items after a revive:** a player who went down and was revived had no item effects for the rest of the run (#7).
+- **Leaving and rejoining while down** gave a free life (#10, #11); the down now stays through a broken line, and the
+  other players no longer see the downed player standing at 0 HP.
+- **Back in the castle with low health** after everyone fell: the castle no longer counts as a cleared room.
+- **Rejoining after a lost connection:** the Dark Mirror level stays the host's (a rejoined player played DM 8 in a DM
+  10 run), no more "the host is full" for the returning player, no needless room reloads, the combat log's numbers of
+  the run are kept (#8).
+- **Enemies summoned by enemies** (Cannoneers, shrines, lab subjects, servants, sticky subjects' splits) existed twice
+  on clients: the extra one could not be hurt and the enemy count was wrong.
+- **Little Bone's Rebone** with two Little Bones no longer swaps places.
+- **Kill-count items** ("defeat 3 bosses"): boss and adventurer kills count for every player.
+- **Enemies on a downed player:** an enemy whose target went down takes the nearest standing player, also when that
+  player is farther away (an adventurer stayed on a downed player for a minute).
+- Long names no longer push the health numbers into the bar in the team list.
+- Run logs: one shared run id per run (pairs both players' logs, also after a rejoin or a late join), every pending run
+  is sent after "Yes", a failed upload tries again; the report form allows 50 reports an hour.
+
+Balance vote (new, co-op):
+- **Enemy health is one number for the whole group** (x1.5 to x4.5, every enemy alike; x4 is about four players).
+  Until the host changes it, it follows the number of players (x2, x3, x4). Before, x4.5 meant up to x9.6 for four
+  players' bosses.
+- **Choose a balance mode** in the Co-op window (the host): Steady (as before), Rising (less enemy health early, more
+  later: measured from your runs), Gentle start, Steep climb, Big fights, or Random (nobody knows which until the
+  run ends). It applies on top of the enemy health slider, one mode per run.
+- **After each co-op run** a short survey asks how it felt: a rating 0-10, each chapter too easy / just right / too
+  hard, your favourite mode. Your answers decide the default balance (setting Coop/BalanceSurvey).
+
+Other:
+- **Combat log:** starts empty at each new run, so "All rooms" means this run (setting Combat Log/ClearEachRun).
+- **Cooldown numbers:** only the number by default, a little smaller (setting Cooldown Ticker/ShowSecondsUnit).
+- A game bug: the pause menu's Controls page kept reacting after it closed (errors when switching between keyboard
+  and controller).
+
+- Co-op only from the castle: a player whose run ended waits in the castle until the host's run is over (before, the game pulled them back into the host's chapter with a castle character), and a game restarted after a crash can no longer rejoin a running run (it joins in the castle afterwards).
+- Co-op runs in the run history: a Party tab with every player's skulls, damage share, downs and revives, the boss fights and the party timeline room by room; a click on a name shows that player's own run. The run list says who you played with.
+
 ## 0.17.3 (hotfix from the first players' logs)
 
 Fixes from your co-op runs and reports (thank you: the run logs and the report form found all of these):

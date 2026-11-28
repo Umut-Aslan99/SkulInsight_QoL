@@ -864,6 +864,60 @@ public class CoopSessionTests
     }
 
     [Fact]
+    public void During_a_run_a_rejoin_comes_back_only_from_a_game_still_in_that_run()
+    {
+        // SPECS_0.17.4 J (Umut 2026-11-28: "co-op should only be possible through the castle"): a game restarted after
+        // a crash comes from its castle with its own save's character; it is turned away until the run is over.
+        var host = RejoinHost();
+        host.RunSeed = () => 77;
+        var rig = new Rig(host);
+        var ann = rig.Join("Ann", 11);
+        var ben = rig.Join("Ben", 22);
+        rig.Run(1);
+        rig.Frozen.Add(ann);
+        rig.Frozen.Add(ben);
+        rig.Run(10.5);
+        Assert.True(rig.Host.IsReserved(1));
+        Assert.True(rig.Host.IsReserved(2));
+        rig.Host.AcceptingPlayers = false; // the run is on
+        var fromCastle = Rig.Options("Ann", 11);
+        fromCastle.RunSeed = () => null;
+        var restarted = rig.Join("Ann", 11, fromCastle);
+        rig.Run(0.2);
+        Assert.Equal(RejectReason.NotAccepting, restarted.Rejection);
+        Assert.True(rig.Host.IsReserved(1)); // the slot waits for the castle
+        var otherRun = Rig.Options("Ben", 22);
+        otherRun.RunSeed = () => 5;
+        Assert.Equal(RejectReason.NotAccepting, Joined(rig, "Ben", otherRun).Rejection);
+        var inRun = Rig.Options("Ben", 22);
+        inRun.RunSeed = () => 77;
+        var back = Joined(rig, "Ben", inRun);
+        Assert.Equal(SessionState.Active, back.State);
+        Assert.Equal(2, back.LocalSlot);
+        rig.Host.AcceptingPlayers = true; // the host is back in the castle: Ann may come
+        var later = Joined(rig, "Ann", fromCastle);
+        Assert.Equal(SessionState.Active, later.State);
+        Assert.Equal(1, later.LocalSlot);
+    }
+
+    private static CoopSession Joined(Rig rig, string name, SessionOptions options)
+    {
+        var s = rig.Join(name, options.PlayerId, options);
+        rig.Run(0.2);
+        return s;
+    }
+
+    [Fact]
+    public void Rejoin_rule_lets_older_games_and_unknown_runs_in()
+    {
+        Assert.False(CoopSession.RejoinFromOutsideTheRun(null, true, false, 0));   // the host doesn't know its run
+        Assert.False(CoopSession.RejoinFromOutsideTheRun(77, false, false, 0));    // an older game's Hello
+        Assert.False(CoopSession.RejoinFromOutsideTheRun(77, true, true, 77));     // the same run
+        Assert.True(CoopSession.RejoinFromOutsideTheRun(77, true, false, 0));      // from a castle
+        Assert.True(CoopSession.RejoinFromOutsideTheRun(77, true, true, 76));      // from another run
+    }
+
+    [Fact]
     public void A_goodbye_or_a_kick_frees_the_slot_at_once()
     {
         var rig = new Rig(RejoinHost());

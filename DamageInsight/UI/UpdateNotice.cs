@@ -51,6 +51,12 @@ public sealed class UpdateNotice : MonoBehaviour
         Patches.Guard.Run("Update notice (test)", _instance.Show);
     }
 
+    internal static void TestClose()
+    {
+        if (_instance != null && _instance._canvas != null)
+            _instance.Close();
+    }
+
     /// <summary>The newest version number from the package API's answer, or null. Plain logic, tested.</summary>
     public static string LatestIn(string json)
     {

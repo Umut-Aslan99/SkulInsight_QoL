@@ -52,6 +52,29 @@ internal static class ReviveSound
         });
     }
 
+    private static SoundInfo _pop;
+
+    /// <summary>A soft "bloop" when a sticker or a heart pops above a head (SPECS_0.18.0 S3), at half the co-op volume.</summary>
+    public static void Pop()
+    {
+        float volume = Volume * 0.5f;
+        if (volume <= 0f)
+            return;
+        Patches.Guard.Run("Sticker sound", () =>
+        {
+            _pop ??= Make("SkulInsight_StickerPop", PopSamples(), 0.1f);
+            Play(_pop, volume);
+        });
+    }
+
+    internal static float[] PopSamples()
+    {
+        var output = new float[(int)(Rate * 0.22f)];
+        Rise(output, 0f, 0.09f, 420f, 880f, 0.8f);
+        Bell(output, 1320f, 0.06f, 0.05f, 0.35f);
+        return Finish(output, 0.7f);
+    }
+
     private static SoundInfo Make(string name, float[] samples, float uniqueTime)
     {
         var clip = AudioClip.Create(name, samples.Length, 1, Rate, false);

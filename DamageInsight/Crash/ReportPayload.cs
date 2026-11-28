@@ -174,9 +174,12 @@ public static class ReportPayload
         return "run-" + string.Concat(hash.Take(14).Select(b => b.ToString("x2", CultureInfo.InvariantCulture)));
     }
 
+    /// <summary>The key of a run with the party's shared run id (CoopWorld.RunId, 0.17.4): "run-" + 16 hex digits.</summary>
+    public static string RunKeyOf(ulong runId) => "run-" + runId.ToString("x16", CultureInfo.InvariantCulture);
+
     /// <summary>One game's part of a co-op run (the zip's run.json).</summary>
     public static string RunJson(string key, bool host, int slot, string mod, string game, string mode, int level, int rooms,
-        int seconds, int players, string end)
+        int seconds, int players, string end, string balance = "", bool blind = false)
     {
         var sb = new StringBuilder(256);
         sb.Append("{\"key\":").Append(LogJson.Quote(key))
@@ -190,6 +193,8 @@ public static class ReportPayload
           .Append(",\"seconds\":").Append(Math.Max(0, Math.Min(86400 * 2, seconds)))
           .Append(",\"players\":").Append(Math.Max(0, Math.Min(4, players)))
           .Append(",\"end\":").Append(LogJson.Quote(Short(end, 24)))
+          .Append(",\"balance\":").Append(LogJson.Quote(Short(balance, 24)))
+          .Append(",\"blind\":").Append(blind ? "true" : "false")
           .Append('}');
         return sb.ToString();
     }

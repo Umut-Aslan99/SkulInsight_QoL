@@ -69,6 +69,13 @@ public sealed class ReportWindow : MonoBehaviour
             Patches.Guard.Run("Report window", _instance.Show);
     }
 
+    /// <summary>The window test closes the form again.</summary>
+    internal static void TestClose()
+    {
+        if (_instance != null)
+            _instance.Close();
+    }
+
     /// <summary>Esc / Cancel in the pause menu (Panel.Return): taken while the window is open (it closes on Esc by itself).</summary>
     internal static bool HandleBack() => Busy;
 

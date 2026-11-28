@@ -47,6 +47,10 @@ public sealed partial class CodexWindow
     private TextMeshProUGUI _runsCount, _runsEmpty;
     private RunFilter _runFilter = RunFilter.All;
     private RunPages.Tab _runTab = RunPages.Tab.Overview;
+    // A co-op run: whose own part the Overview / Damage / Timeline tabs show (-1 = this player's), for which run.
+    private int _runPart = -1;
+    private string _runPartFor;
+    private readonly Dictionary<RunPages.Tab, float> _runTabWidths = new();
     private int _runsShown = RunsPerPage, _runsDrawnVersion = -1;
     private List<RunRecord> _runList = new();
     private Texture2D _runPictureTexture;
@@ -285,7 +289,7 @@ public sealed partial class CodexWindow
         row.Background.color = run.Id == _selectedId ? RowSelected : new Color(0, 0, 0, 0);
         row.Result.text = $"<color={RunPages.ResultColor(run)}><b>{RunPages.ResultWord(run).ToUpperInvariant()}</b></color>";
         row.Mode.text = RunPages.Mode(run);
-        row.Where.text = RunPages.RowLine(run, Lookup);
+        row.Where.text = CoopPages.IsCoop(run) ? CoopRunPages.ListMark(run) + "  ·  " + RunPages.RowLine(run, Lookup) : RunPages.RowLine(run, Lookup);
 
         var (id, _) = RunPages.Decider(run);
         var portrait = RunIcon(id);
@@ -351,16 +355,53 @@ public sealed partial class CodexWindow
         }
     }
 
+    /// <summary>
+    /// The launcher copies' Codex test (Coop/Testing/CoopCodexTest): the book opens on the newest co-op run in
+    /// <paramref name="tab"/>, a teammate's part for <paramref name="part"/> &gt;= 0. False: no co-op run in this slot.
+    /// </summary>
+    internal static bool TestShowCoopRun(RunPages.Tab tab, int part = -1)
+    {
+        var run = RunJournal.Runs().FirstOrDefault(CoopPages.IsCoop);
+        if (Instance == null || run == null)
+            return false;
+        var w = Instance;
+        if (!IsOpen)
+            w.SetOpen(true);
+        w._nav.Go(new CodexNavigation.Place(CodexSection.You, CodexCategory.Runs, run.Id));
+        w.OnNavigated();
+        w._runTab = tab;
+        w._runPart = part;
+        w._runPartFor = part >= 0 ? run.Id : null;
+        w._pageText = null;
+        w._textShownFor = null;
+        w.DrawDetail();
+        return true;
+    }
+
+    internal static void TestClose()
+    {
+        if (Instance != null && IsOpen)
+            Instance.SetOpen(false);
+    }
+
     // ---------------------------------------------------------------- the run page
 
     /// <summary>The run page's buttons. <paramref name="board"/>: a daily board's run (Points tab and a thumbs up instead of
     /// the star); <paramref name="hasRun"/>: the run itself came with it (a run sent by an older version has only points).</summary>
-    private void ShowRunChips(bool show, bool board = false, bool hasRun = true)
+    private void ShowRunChips(bool show, bool board = false, bool hasRun = true, bool coop = false)
     {
         if (_runTabChips.Count == 0 && show)
             BuildRunChips();
+        float x = 32;
         foreach (var pair in _runTabChips)
-            pair.Value.Background.gameObject.SetActive(show && (pair.Key == RunPages.Tab.Points ? board : hasRun));
+        {
+            bool on = show && (pair.Key == RunPages.Tab.Points ? board : pair.Key == RunPages.Tab.Party ? hasRun && coop : hasRun);
+            pair.Value.Background.gameObject.SetActive(on);
+            if (!on || !_runTabWidths.TryGetValue(pair.Key, out float width))
+                continue;
+            pair.Value.Background.rectTransform.Place(x, 262, width, 28); // no gap where a hidden tab sits
+            x += width + 6;
+        }
         _starChip?.Background.gameObject.SetActive(show && !board);
         _likeChip?.Background.gameObject.SetActive(show && board);
         _endScreenChip?.Background.gameObject.SetActive(show && hasRun);
@@ -375,6 +416,7 @@ public sealed partial class CodexWindow
             string label = tab switch
             {
                 RunPages.Tab.Damage => Loc.T("Damage"), RunPages.Tab.Timeline => Loc.T("Timeline"), RunPages.Tab.Points => Loc.T("Points"),
+                RunPages.Tab.Party => Loc.T("Party"),
                 _ => Loc.T("Overview"),
             };
             float width = UiKit.ChipWidth(label) + 10;
@@ -386,6 +428,7 @@ public sealed partial class CodexWindow
                 DamageInsight.Patches.Guard.Run("Codex run page", DrawDetail);
             });
             _runTabChips[tab] = chip;
+            _runTabWidths[tab] = width;
             x += width + 6;
         }
         string star = "★ " + Loc.T("Starred");
@@ -438,7 +481,12 @@ public sealed partial class CodexWindow
         _shownRun = run;
         if (_runTab == RunPages.Tab.Points)
             _runTab = RunPages.Tab.Overview; // only a daily board's run has it
-        ShowRunChips(run != null);
+        bool coop = CoopPages.IsCoop(run);
+        if (!coop && _runTab == RunPages.Tab.Party)
+            _runTab = RunPages.Tab.Overview;
+        if (_runPartFor != run?.Id)
+            _runPart = -1;
+        ShowRunChips(run != null, coop: coop);
         if (run == null)
         {
             _portrait.color = new Color(0, 0, 0, 0);
@@ -464,8 +512,16 @@ public sealed partial class CodexWindow
         _title.text = RunPages.ResultWord(run);
         _title.color = ColorUtility.TryParseHtmlString(RunPages.ResultColor(run), out var resultColor) ? resultColor : Ink;
         _subtitle.text = $"{RunPages.Mode(run)}  ·  {RunPages.Where(run)}  ·  {RunPages.Time(run.PlaySeconds)}  ·  {RunPages.Date(run.Started)}";
-        SetPage(RunPages.Page(run, _runTab, Lookup));
-        string shownFor = "run#" + run.Id + "#" + _runTab;
+        // a teammate's own run (a name clicked on the Party tab): their part's solo pages
+        var shown = run;
+        string note = "";
+        if (coop && _runTab != RunPages.Tab.Party && _runPart >= 0 && _runPart != run.Coop.Self && run.Coop.Part(_runPart)?.Run is { } part)
+        {
+            shown = part;
+            note = CoopRunPages.PartNote(run, _runPart);
+        }
+        SetPage(note + RunPages.Page(shown, _runTab, Lookup));
+        string shownFor = "run#" + run.Id + "#" + _runTab + "#" + _runPart;
         if (shownFor != _textShownFor)
         {
             _textShownFor = shownFor;

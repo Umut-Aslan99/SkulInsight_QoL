@@ -62,4 +62,29 @@ public class HostRulesMessagesTests
         Assert.False(HostRulesMessages.TryRead(new NetReader(w.ToSegment()), out _));
         Assert.False(HostRulesMessages.TryRead(new NetReader(new NetWriter().ToSegment()), out _));
     }
+    [Fact]
+    public void The_runs_balance_mode_rides_along_and_an_older_host_means_steady()
+    {
+        // docs/coop/BALANCE_VOTE.md: the host fixes the run's mode; clients scale by the same factors
+        var balance = new BalanceSettings { Mode = "steep", Blind = true };
+        var w = new NetWriter();
+        HostRulesMessages.Write(w, HostRules.From(balance, new ReviveSettings()));
+        Assert.True(HostRulesMessages.TryRead(new NetReader(w.ToSegment()), out var rules));
+        var client = new BalanceSettings();
+        Assert.True(rules.ApplyTo(client, new ReviveSettings()));
+        Assert.Equal("steep", client.Mode);
+        Assert.True(client.Blind);
+        Assert.Equal(System.Math.Max(1f, client.Get(2, EnemyCategory.Normal) * 0.55f / (6.7f / 6f)), client.Get(2, EnemyCategory.Normal, 1), 3);
+        Assert.Equal(1f, client.Get(1, EnemyCategory.Normal, 1)); // alone: never changed
+
+        var old = new NetWriter(); // 0.17.3: no tail
+        old.WriteString(new BalanceSettings().ToText());
+        for (int i = 0; i < 5; i++)
+            old.WriteByte(10);
+        Assert.True(HostRulesMessages.TryRead(new NetReader(old.ToSegment()), out var older));
+        var fromOld = new BalanceSettings { Mode = "curve" };
+        older.ApplyTo(fromOld, new ReviveSettings());
+        Assert.Equal(BalanceModes.Flat, fromOld.Mode);
+        Assert.False(fromOld.Blind);
+    }
 }

@@ -78,6 +78,9 @@ public sealed class MatchTicket
     public int MaxPing = 200;
     public bool CanHost = true;
     public string PingLocation = "";
+    /// <summary>Players this player blocked or whose matches fell through twice (SPECS_0.18.0 S5), as player keys.</summary>
+    public readonly System.Collections.Generic.List<string> Blocked = new();
+    public const int MaxBlocked = 200;
 
     public string ToJson()
     {
@@ -104,6 +107,14 @@ public sealed class MatchTicket
         Num("maxPing", Math.Max(30, Math.Min(1000, MaxPing)));
         Bool("canHost", CanHost);
         Str("pingLocation", PingLocation ?? "");
+        if (Blocked.Count > 0)
+        {
+            // player keys (SocialRules.PlayerKey), never Steam ids: the server never pairs them with this player (S5)
+            sb.Append(",\"blocked\":[");
+            for (int i = 0; i < Blocked.Count && i < MaxBlocked; i++)
+                sb.Append(i > 0 ? "," : "").Append(LogJson.Quote(Blocked[i]));
+            sb.Append(']');
+        }
         sb.Append('}');
         return sb.ToString();
     }

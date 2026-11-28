@@ -174,7 +174,17 @@ public sealed class SteamTransport : ITransport
                 if (!_isHost || !change.Incoming || peer != null)
                     return;
                 var id = new PeerId(change.Remote);
-                if (_byId.ContainsKey(id) || _byId.Count >= _maxClients)
+                if (_byId.TryGetValue(id, out var stale))
+                {
+                    // the same Steam player connects again: their old connection is a broken line this side has
+                    // not closed yet. The new one replaces it; before, "the host is full" turned a rejoin away for
+                    // up to 10 s (UBDuck, COOP_LOG 74 A3).
+                    _sockets.Close(stale.Connection, 0, null, false);
+                    Forget(stale);
+                    if (stale.Connected)
+                        _events.Add((false, stale.Id, "replaced by a new connection of the same player"));
+                }
+                if (_byId.Count >= _maxClients)
                 {
                     _sockets.Close(change.Connection, ReasonFull, "the host is full", false);
                     return;

@@ -69,14 +69,33 @@ internal sealed class CoopHealthScaling
             Character.Type.Boss => EnemyCategory.Boss,
             _ => null, // traps, dummies, players and their minions
         };
-        if (category == null || !_scaled.Add(enemy))
+        if (category == null || _scaled.Contains(enemy))
             return;
-        float multiplier = _settings.Get(_session.Roster.Count, category.Value);
+        int chapter = RunChapter();
+        // before this enemy counts as scaled: a Rescale here must not attach it (Scale does, once, below)
+        if (CoopHostRules.Current?.FixRunMode(chapter, Data.GameData.Save.instance.randomSeed) == true)
+            Rescale(); // the run's mode just got fixed: the room's enemies bound before follow
+        _scaled.Add(enemy);
+        float multiplier = _settings.Get(_session.Roster.Count, category.Value, chapter, RunChapters());
         _count++;
         _last = multiplier;
         if (Math.Abs(multiplier - 1f) < 0.001f)
             return;
         Attach(enemy, multiplier, category.Value);
+    }
+
+    /// <summary>This game's run chapter 1-6 (0: castle and the like): the balance mode's factor depends on it.</summary>
+    private static int RunChapter()
+    {
+        var chapter = Singletons.Singleton<Services.Service>.Instance?.levelManager?.currentChapter;
+        return chapter == null ? 0 : BalanceModes.ChapterOf((int)chapter.type);
+    }
+
+    /// <summary>How many chapters this game's run has (Dark Mirror 6, normal 5).</summary>
+    private static int RunChapters()
+    {
+        var chapter = Singletons.Singleton<Services.Service>.Instance?.levelManager?.currentChapter;
+        return chapter == null ? BalanceModes.Chapters : BalanceModes.ChaptersOf((int)chapter.type);
     }
 
     private static void Attach(Character enemy, float multiplier, EnemyCategory category)
@@ -109,7 +128,7 @@ internal sealed class CoopHealthScaling
             };
             if (category == null)
                 continue;
-            float multiplier = _settings.Get(_session.Roster.Count, category.Value);
+            float multiplier = _settings.Get(_session.Roster.Count, category.Value, RunChapter(), RunChapters());
             if (_attached.TryGetValue(enemy, out var had))
             {
                 enemy.stat.DetachValues(had.values);

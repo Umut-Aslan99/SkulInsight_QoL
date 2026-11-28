@@ -101,8 +101,23 @@ public sealed class ReviveRules
         Array.Clear(_revivesUsed, 0, _revivesUsed.Length);
         // [DECISION] Nobody can enter a room down (a cleared room brings everyone back), but a player still down from
         // a cleared room's hazard comes back here.
-        if (!hasEnemies)
+        if (!hasEnemies && !IsRunOver)
             ReturnAll(now);
+    }
+
+    /// <summary>
+    /// The party is in a castle: the run is behind them. Nobody is down any more and a run that was over is not over
+    /// for the next one, without events: the game's own death already reset everyone. Before, the castle counted as a
+    /// calm room after "everyone is down" and stood everyone up with the room-clear 10 % after the game had healed
+    /// them (Umut's run 2026-11-26: 16/150 in the castle; COOP_LOG 74 A10); and IsRunOver never ended.
+    /// </summary>
+    public void NewRun()
+    {
+        IsRunOver = false;
+        RoomCleared = true;
+        for (int i = 0; i < PartyState.MaxPlayers; i++)
+            _party.SetDown(i, false);
+        Array.Clear(_revivesUsed, 0, _revivesUsed.Length);
     }
 
     /// <summary>The boss's next phase (even on a new map): the same room for revives, nothing resets.</summary>
@@ -136,6 +151,20 @@ public sealed class ReviveRules
             return;
         }
         CheckRunOver(now);
+    }
+
+    /// <summary>
+    /// A player who is down here came back after a broken line, or says "I went down" again: the games hear the down
+    /// once more (same kind as now). Before, the rules kept them down but no game knew: the rejoined player played
+    /// on, a second down was ignored and their copy stood at 0 HP on the others' screens (COOP_LOG 74 A8, #10 #11).
+    /// True when an event was added.
+    /// </summary>
+    public bool Reannounce(int slot, double now)
+    {
+        if (IsRunOver || !_party.IsConnected(slot) || !_party.IsDown(slot))
+            return false;
+        _events.Add(new ReviveEvent(ReviveEventKind.Downed, slot, -1, RoomIndex, now, 0, CanBeRevived(slot)));
+        return true;
     }
 
     /// <summary>The reviver's hold finished (<see cref="ReviveHold"/>): revives the target if the rules allow.</summary>

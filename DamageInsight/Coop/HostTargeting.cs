@@ -151,6 +151,8 @@ internal sealed class HostTargeting
                 hidden: player.stealth != null && player.stealth.value));
         }
         int want = rule.Update(now, _candidates);
+        if (want < 0 && current != null && !CoopTargeting.Up(current))
+            want = rule.TakeOverFromDown(now, _candidates); // not the body: the nearest who stands, noticed or not (T7)
         if (want < 0)
             return; // keep whatever the game has
         var target = _playerOf(want);

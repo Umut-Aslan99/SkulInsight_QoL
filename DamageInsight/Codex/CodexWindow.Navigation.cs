@@ -134,6 +134,17 @@ public sealed partial class CodexWindow
             UseReward(id); // a Summon / +1 link on the Rewards page
             return;
         }
+        if (id.StartsWith(DamageInsight.History.CoopRunPages.PartLink, StringComparison.Ordinal))
+        {
+            // a co-op run's Party tab: that player's own run in the Overview tab
+            _runPart = int.TryParse(id.Substring(DamageInsight.History.CoopRunPages.PartLink.Length), out int slot) ? slot : -1;
+            _runPartFor = _selectedId;
+            _runTab = DamageInsight.History.RunPages.Tab.Overview;
+            _pageText = null;
+            _textShownFor = null;
+            DrawDetail();
+            return;
+        }
         if (id.StartsWith("you:"))
         {
             _nav.Go(new CodexNavigation.Place(CodexSection.You, CodexCategory.YouBuild, id));

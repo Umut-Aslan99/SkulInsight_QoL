@@ -36,11 +36,30 @@ internal sealed class CoopDamageBoard
     private int _roomIndex = -1;
     private bool _changed;
     private double _nextSend;
+    private int _seed;
+
+    /// <summary>The numbers of the board that ended with the last session: a rejoin into the same run goes on with
+    /// them (before, every rejoin started the run's damage at 0 and "all players" lost it: GitHub #8, COOP_LOG 74).</summary>
+    private static CoopDamageBoard s_kept;
 
     public CoopDamageBoard(CoopSession session)
     {
         _session = session;
         Current = this;
+        _seed = RunSeed();
+        var kept = s_kept;
+        s_kept = null;
+        if (kept != null && _seed != 0 && kept._seed == _seed)
+        {
+            _run = kept._run;
+            _room = kept._room;
+            _roomIndex = kept._roomIndex;
+            foreach (var pair in kept._bySource)
+                _bySource[pair.Key] = pair.Value;
+            foreach (var pair in kept._players)
+                _players[pair.Key] = pair.Value;
+            _changed = true;
+        }
         session.RegisterHandler(MessageType.DamageShare, OnMessage);
         session.SetRelay(MessageType.DamageShare);
         DamageLog.Recorded += OnRecorded;
@@ -49,6 +68,7 @@ internal sealed class CoopDamageBoard
     public void Dispose()
     {
         DamageLog.Recorded -= OnRecorded;
+        s_kept = _seed != 0 ? this : null;
         if (Current == this)
             Current = null;
     }
@@ -81,6 +101,16 @@ internal sealed class CoopDamageBoard
     {
         if (record.ToPlayer || record.Amount <= 0)
             return;
+        int seed = RunSeed();
+        if (seed != 0 && seed != _seed)
+        {
+            // a new run in the same session: its damage starts at 0 (the doc said so; the code never did)
+            _seed = seed;
+            _run = _room = 0;
+            _roomIndex = -1;
+            _bySource.Clear();
+            _hits.Clear();
+        }
         if (record.Room != _roomIndex)
         {
             _roomIndex = record.Room;
@@ -94,6 +124,23 @@ internal sealed class CoopDamageBoard
         if (_hits.Count > 4000)
             _hits.RemoveRange(0, 2000);
         _changed = true;
+    }
+
+    /// <summary>The run's seed while a run chapter is on (0: the castle, no save).</summary>
+    private static int RunSeed()
+    {
+        try
+        {
+            var chapter = Singletons.Singleton<Services.Service>.Instance?.levelManager?.currentChapter;
+            if (chapter == null || chapter.type is Level.Chapter.Type.Castle or Level.Chapter.Type.HardmodeCastle
+                    or Level.Chapter.Type.Tutorial or Level.Chapter.Type.Test)
+                return 0;
+            return Data.GameData.Save.instance.randomSeed;
+        }
+        catch (Exception)
+        {
+            return 0;
+        }
     }
 
     private DamageShare Snapshot() => new()

@@ -35,7 +35,7 @@ internal sealed class TeammateTags
         public TextMeshProUGUI Name;
         public Image Bar;
         public RectTransform Row;
-        public TextMeshProUGUI RowText;
+        public TextMeshProUGUI RowText, RowNumbers;
         public Image RowBar;
         public string ShownName = "";
     }
@@ -91,7 +91,21 @@ internal sealed class TeammateTags
         tag.RowText.richText = false;
         tag.RowText.enableWordWrapping = false;
         UiKit.Outline(tag.RowText, 0.2f);
-        tag.RowText.rectTransform.Place(0f, 0f, 170f, 22f);
+        // name and health in their own columns: a long name ("Constantin Black") pushed "302/359" into the bar
+        // (Umut's picture 2026-11-26); now the name shrinks a little, then ends with "...", the numbers stay put
+        tag.RowText.rectTransform.Place(0f, 0f, 102f, 22f);
+        tag.RowText.enableAutoSizing = true;
+        tag.RowText.fontSizeMin = 12f;
+        tag.RowText.fontSizeMax = 16f;
+        tag.RowText.overflowMode = TextOverflowModes.Ellipsis;
+        tag.RowNumbers = UiKit.Text("Numbers", tag.Row, "", 15f, TextAlignmentOptions.Right, color);
+        tag.RowNumbers.richText = false;
+        tag.RowNumbers.enableWordWrapping = false;
+        UiKit.Outline(tag.RowNumbers, 0.2f);
+        tag.RowNumbers.rectTransform.Place(102f, 0f, 66f, 22f);
+        tag.RowNumbers.enableAutoSizing = true; // "1250/1250" fits too
+        tag.RowNumbers.fontSizeMin = 11f;
+        tag.RowNumbers.fontSizeMax = 15f;
         var rowBack = UiKit.Image("Bar", tag.Row, new Color(0f, 0f, 0f, 0.65f));
         rowBack.rectTransform.Place(172f, 8f, 80f, BarHeight);
         tag.RowBar = UiKit.Image("Fill", rowBack.transform, color);
@@ -117,11 +131,13 @@ internal sealed class TeammateTags
         var tag = TagOf(slot);
         Cover();
         float fraction = maxHealth > 0 ? Mathf.Clamp01(health / maxHealth) : 0f;
-        string row = name + "  " + (maxHealth > 0
+        string numbers = maxHealth > 0
             ? Mathf.CeilToInt(health).ToString(CultureInfo.InvariantCulture) + "/" + Mathf.CeilToInt(maxHealth).ToString(CultureInfo.InvariantCulture)
-            : "");
-        if (tag.RowText.text != row)
-            tag.RowText.text = row;
+            : "";
+        if (tag.RowText.text != name)
+            tag.RowText.text = name;
+        if (tag.RowNumbers.text != numbers)
+            tag.RowNumbers.text = numbers;
         tag.RowBar.rectTransform.sizeDelta = new Vector2(80f * fraction, BarHeight);
         tag.Bar.rectTransform.sizeDelta = new Vector2(60f * fraction, BarHeight);
 

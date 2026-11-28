@@ -386,7 +386,12 @@ public static class SettingsCatalog
         {
             Label = Loc.N("Enemy health (co-op)"), Min = Coop.Rules.BalanceSettings.MinTwoPlayers,
             Max = Coop.Rules.BalanceSettings.MaxTwoPlayers, Step = 0.1, Unit = Unit.Times, Hidden = true,
-            Help = Loc.N("Co-op, when you host: how much health enemies have with two players (2x = twice their own). Elites and bosses get a little more, three or four players more again. A change counts at once, for everyone and for enemies already there."),
+            Help = Loc.N("Co-op, when you host: enemy health for the whole group, every enemy alike (2x = twice their own health; 4x is about four players' worth). A change counts at once, for everyone and for enemies already there."),
+        },
+        ["Coop/EnemyHealthAuto"] = new Spec
+        {
+            Label = Loc.N("Enemy health follows the party size"),
+            Help = Loc.N("Co-op, when you host: enemy health is 2x with two players, 3x with three and 4x with four, until you move the enemy health arrows in the Co-op window. Turn it on again to go back to that."),
         },
         ["Coop/DoorVoteSeconds"] = new Spec
         {
@@ -459,10 +464,65 @@ public static class SettingsCatalog
             Label = Loc.N("Same language"), Hidden = true,
             Help = Loc.N("Co-op matchmaking: for the first minute of a search, only partners who play SkulInsight in your language. Off: anyone (finds a partner sooner)."),
         },
+        ["Coop/SteamFriendButtons"] = new Spec
+        {
+            Label = Loc.N("Steam friend buttons"), Hidden = true,
+            Help = Loc.N("Co-op: an add-friend button on each teammate's row in the Co-op window. With a matchmade partner it shows only after both of you agreed to share your Steam profiles."),
+        },
+        ["Coop/Hearts"] = new Spec
+        {
+            Label = Loc.N("Hearts"), Hidden = true,
+            Help = Loc.N("Co-op matchmaking: give your partner a heart (once per match) and see how many hearts players got. Hearts are counted on the daily run server."),
+        },
+        ["Coop/Chat"] = new Spec
+        {
+            Label = Loc.N("Chat"), Hidden = true,
+            Help = Loc.N("Co-op: a short chat with your teammates during the game (60 characters a line). Off: you neither see nor send lines."),
+        },
+        ["Coop/ChatKey"] = new Spec
+        {
+            Label = Loc.N("Chat key"), Hidden = true,
+            Help = Loc.N("Co-op: opens the chat line; Enter sends, Esc closes."),
+        },
+        ["Coop/Stickers"] = new Spec
+        {
+            Label = Loc.N("Sticker wheel"), Hidden = true,
+            Help = Loc.N("Co-op: the sticker wheel (hold its key, point at a sticker, let go): the sticker shows above your head for everyone."),
+        },
+        ["Coop/StickerKey"] = new Spec
+        {
+            Label = Loc.N("Sticker key"), Hidden = true,
+            Help = Loc.N("Co-op: hold to open the sticker wheel."),
+        },
+        ["Coop/ShowStickers"] = new Spec
+        {
+            Label = Loc.N("Teammates' stickers"), Hidden = true,
+            Help = Loc.N("Co-op: show your teammates' stickers above their heads."),
+        },
+        ["Coop/QueueStrip"] = new Spec
+        {
+            Label = Loc.N("Search strip"), Hidden = true,
+            Help = Loc.N("Co-op matchmaking: while you search, a small strip at the top of the screen shows the search time, with a button to stop; the Co-op window can be closed."),
+        },
+        ["Coop/AutoRequeue"] = new Spec
+        {
+            Label = Loc.N("Search again by itself"), Hidden = true,
+            Help = Loc.N("Co-op matchmaking: when a match falls through (your partner declined, did not answer or the connection failed), search again by itself."),
+        },
         ["Coop/CanHost"] = new Spec
         {
             Label = Loc.N("Can host"), Hidden = true,
             Help = Loc.N("Co-op matchmaking: your game may be the host (the world runs on the host's game)."),
+        },
+        ["Coop/BalanceMode"] = new Spec
+        {
+            Label = Loc.N("Balance mode"), Hidden = true,
+            Help = Loc.N("Co-op (host): how enemy health changes over the run, on top of the enemy health slider: Steady, Rising, Gentle start, Steep climb, Big fights, or random (nobody knows which until the run's survey). A change during a run applies from the next run."),
+        },
+        ["Coop/BalanceSurvey"] = new Spec
+        {
+            Label = Loc.N("Balance survey"),
+            Help = Loc.N("Co-op: after each co-op run a small window asks how the run's balance felt (a rating, each chapter too easy or too hard, your favourite mode). The answers help choose the best balance for everyone."),
         },
         ["Coop/MatchMode"] = new Spec
         {
@@ -551,6 +611,8 @@ public static class SettingsCatalog
             Loc.N("Record how every hit's number came about (stats, items, inscriptions, dark abilities, crits, debuffs); hover a log line to see it.")),
         ["Combat Log/SaveToFile"] = On(Loc.N("Save to file"),
             Loc.N("Also write every hit (with its calculation) to BepInEx/DamageInsight/CombatLogs, one file per game session (the newest 30 are kept).")),
+        ["Combat Log/ClearEachRun"] = On(Loc.N("Clear each run"),
+            Loc.N("Start the combat log empty when a new run begins, so All rooms shows this run only. Off: it keeps every run until you press Clear.")),
         ["Mini Log/Enabled"] = On(Loc.N("Show mini log"),
             Loc.N("Show a few log lines above the minimap. Can also be switched in the combat log window.")),
         ["Mini Log/Lines"] = Number(Loc.N("Lines"), 1, 8, 1, Unit.Plain, Loc.N("How many lines the mini log shows.")),
@@ -562,6 +624,7 @@ public static class SettingsCatalog
         ["Cooldown Ticker/Enabled"] = On(Loc.N("Show seconds"),
             Loc.N("Show the remaining seconds on the skill, swap, quintessence, item and ability icons (83s, 2m+, 10m). Cooldown speed bonuses are included.")),
         ["Cooldown Ticker/Opacity"] = Number(Loc.N("Opacity"), 0, 1, 0.05, Unit.Percent, Loc.N("How strongly the seconds are drawn.")),
+        ["Cooldown Ticker/ShowSecondsUnit"] = On(Loc.N("Seconds unit"), Loc.N("Show a unit after the seconds (83s). Off: only the number (83), which fits small icons better.")),
 #if THUNDERSTORE
         ["Mods/Enabled"] = On(Loc.N("Mod manager"),
             Loc.N("A Mods button in the pause menu: Thunderstore's Skul mods and yours side by side, with search, details and their Thunderstore pages. It only goes online (Thunderstore) when you open it.")),

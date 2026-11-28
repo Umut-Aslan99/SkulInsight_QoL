@@ -489,6 +489,8 @@ internal sealed partial class EnemySync
         byte killer = KillerOf(id); // whose hit it was: a client counts the kill and runs its own on-kill effects (KillCredit)
         CoopTrace.Write("died", _room, id, CoopTrace.NameOf(enemy), slot: killer == NobodysKill ? -1 : killer);
         SendEvent(new EnemyEvent { Kind = EnemyEventKind.Died, NetId = id, TargetSlot = killer });
+        if (killer != NobodysKill && killer != _session.LocalSlot)
+            TeamKill(enemy, id); // a teammate's boss / adventurer kill counts for the host's items too
     }
 
     // ------------------------------------------------------------------ summons
@@ -558,13 +560,22 @@ internal sealed partial class EnemySync
         var spot = (Vector2)_map.transform.position + new Vector2(e.X, e.Y);
         var monster = prefab.GetComponent<Characters.Monsters.Monster>();
         Character summoned;
-        if (monster != null && monster._poolObject != null)
-            summoned = monster.Summon(spot).character; // the game's own pool, as the host's was made
-        else
-            summoned = UnityEngine.Object.Instantiate(prefab, spot, Quaternion.identity, _map.transform);
-        summoned.gameObject.SetActive(true);
-        if (e.Extra == 1)
-            _map.waveContainer?.Attach(summoned);
+        s_applyingHostSummon = true; // the host's summon passes the client-stray net (ClientStrays)
+        try
+        {
+            if (monster != null && monster._poolObject != null)
+                summoned = monster.Summon(spot).character; // the game's own pool, as the host's was made
+            else
+                summoned = UnityEngine.Object.Instantiate(prefab, spot, Quaternion.identity, _map.transform);
+            summoned.gameObject.SetActive(true);
+            if (e.Extra == 1)
+                _map.waveContainer?.Attach(summoned);
+        }
+        finally
+        {
+            s_applyingHostSummon = false;
+        }
+        NoteSharedSummon(summoned);
         int index = e.NetId & (SummonFlag - 1);
         while (_summons.Count < index)
             _summons.Add(null);

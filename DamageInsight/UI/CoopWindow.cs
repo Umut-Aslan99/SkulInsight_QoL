@@ -22,7 +22,7 @@ namespace DamageInsight.UI;
 /// </summary>
 public sealed class CoopWindow : MonoBehaviour
 {
-    private const float Width = 980f, Height = 880f, RowHeight = 64f, MatchHeight = 150f, HealthHeight = 76f;
+    private const float Width = 980f, Height = 944f, RowHeight = 64f, MatchHeight = 150f, HealthHeight = 76f, BalanceHeight = 52f;
     private static readonly int[] PingSteps = { 100, 150, 200, 300, 500 };
     private static readonly string[] ModeSteps = { "normal", "darkmirror", "any" };
     private const double GoodMs = 120, OkMs = 250;
@@ -47,8 +47,13 @@ public sealed class CoopWindow : MonoBehaviour
         public Image Dot, Crown;
         public TextMeshProUGUI Name, Role, Ping, Vote;
         public UiKit.Chip Kick;
+        // 0.18.0 social co-op: add a Steam friend, give a heart (matchmaking), mute, block (matchmaking)
+        public UiKit.Chip Friend, Heart, Mute, Block;
+        public float Width;
         public int Slot = -1;
     }
+
+    private const float IconChip = 40f, IconGap = 6f;
 
     private static CoopWindow _instance;
     public static bool IsOpen => _instance != null && _instance._canvas != null && _instance._canvas.gameObject.activeSelf;
@@ -64,6 +69,8 @@ public sealed class CoopWindow : MonoBehaviour
     // The host's enemy health (COOP_LOG 66).
     private TextMeshProUGUI _healthTitle, _healthHint;
     private UiKit.Chip _healthDown, _healthUp, _healthOk;
+    private TextMeshProUGUI _balanceTitle, _balanceHint;
+    private UiKit.Chip _balanceLeft, _balanceRight;
     private readonly BalanceSettings _ownBalance = new();
     private readonly PlayerRow[] _rows = new PlayerRow[Protocol.MaxPlayers];
     private int _language = -1;
@@ -83,6 +90,15 @@ public sealed class CoopWindow : MonoBehaviour
 
     /// <summary>The launcher's window test (CoopWindowTest): the window draws without a Steam lobby.</summary>
     internal static bool LauncherTest;
+
+    /// <summary>The window test: the block list view (with names the test put on a temporary list).</summary>
+    internal static void TestShowBlocked(bool on)
+    {
+        if (_instance == null)
+            return;
+        _instance._showBlocked = on;
+        _instance._nextDraw = 0f;
+    }
 
     /// <summary>The window test presses the enemy health strip's buttons as a player would.</summary>
     internal static void TestPress(int arrow)
@@ -195,7 +211,7 @@ public sealed class CoopWindow : MonoBehaviour
         _hint.rectTransform.Place(46, 52, Width - 40 - 66, 40);
 
         // The players.
-        float listTop = 88 + 96 + 16, listHeight = Height - listTop - 96 - MatchHeight - 16 - (HealthHeight + 12);
+        float listTop = 88 + 96 + 16, listHeight = Height - listTop - 96 - MatchHeight - 16 - (HealthHeight + 12) - (BalanceHeight + 12);
         var players = PanelAt("Players", 20, listTop, Width - 40, listHeight);
         _playersTitle = Text(players, Loc.T("Players"), 22, Ink);
         _playersTitle.rectTransform.Place(16, 10, 600, 32);
@@ -211,6 +227,7 @@ public sealed class CoopWindow : MonoBehaviour
             chip.Background.rectTransform.sizeDelta = new Vector2(w, 34);
             rx -= 8;
         }
+        BuildBlockList(players, rx);
         _empty = Text(players, "", 18, Dim, TextAlignmentOptions.Center);
         _empty.rectTransform.Place(16, 60, Width - 40 - 32, listHeight - 80);
         for (int i = 0; i < _rows.Length; i++)
@@ -236,8 +253,22 @@ public sealed class CoopWindow : MonoBehaviour
         _healthHint = Text(health, "", 14, Dim);
         _healthHint.rectTransform.Place(56, 38, downX - 12 - 56, 36);
 
+        // The balance mode (docs/coop/BALANCE_VOTE.md): the run's mode, what it does, the host's arrows.
+        var balance = PanelAt("Balance", 20, healthTop + HealthHeight + 12, panelWidth, BalanceHeight);
+        float barrow = 44f, bchipY = (BalanceHeight - 36) / 2;
+        float rightX = panelWidth - 16 - barrow, leftX = rightX - 8 - barrow;
+        _balanceLeft = HealthChip(balance, "<", leftX, bchipY, barrow, () => OnBalanceArrow(-1), Blue);
+        _balanceRight = HealthChip(balance, ">", rightX, bchipY, barrow, () => OnBalanceArrow(+1), Orange);
+        _balanceLeft.Background.rectTransform.sizeDelta = _balanceRight.Background.rectTransform.sizeDelta = new Vector2(barrow, 36);
+        _balanceTitle = Text(balance, "", 19, Ink);
+        _balanceTitle.rectTransform.Place(16, 2, 330, 28);
+        NoWrap(_balanceTitle);
+        _balanceHint = Text(balance, "", 14, Dim);
+        _balanceHint.rectTransform.Place(16, 28, leftX - 12 - 16, 22);
+        NoWrap(_balanceHint);
+
         // Find a partner: the mode, the highest ping, Search / Stop (or Turn on matchmaking), the search's state.
-        var match = PanelAt("Match", 20, healthTop + HealthHeight + 16, Width - 40, MatchHeight);
+        var match = PanelAt("Match", 20, healthTop + HealthHeight + 12 + BalanceHeight + 16, Width - 40, MatchHeight);
         Text(match, Loc.T("Find a partner"), 22, Ink).rectTransform.Place(16, 8, 300, 32);
         // Who searches now, by mode, also before this game queues (COOP_LOG 67): right of the title.
         _matchLive = Text(match, "", 16, Dim, TextAlignmentOptions.TopRight);
@@ -320,26 +351,281 @@ public sealed class CoopWindow : MonoBehaviour
         row.Name.richText = false; // a player's name is shown as typed
         // Heights with room for a descender: at 22 px the role's line ("host · you") grew taller than its box at the
         // "y", and the ellipsis cut it to "host..." (Umut's solo Steam check, COOP_LOG 59h).
-        row.Name.rectTransform.Place(46, 5, 354, 34);
+        row.Name.rectTransform.Place(46, 5, 284, 34);
         NoWrap(row.Name);
         // What the player says about the host's enemy health: wants more / less, or OK.
         row.Vote = Text(back.transform, "", 18, Ink);
-        row.Vote.rectTransform.Place(410, 8, 150, 30);
+        row.Vote.rectTransform.Place(338, 8, 146, 30);
         NoWrap(row.Vote);
         row.Role = Text(back.transform, "", 15, Dim);
         // to 566: the longest line (your own row as host with the least progress: "Host · du · wenigster Fortschritt ·
         // Dunkler Spiegel 10 geschafft") needs ~500; a row's ping on the right is short (own row: none)
         row.Role.rectTransform.Place(46, 35, 520, 28);
         NoWrap(row.Role);
-        row.Ping = Text(back.transform, "", 20, Ink, TextAlignmentOptions.Right);
-        row.Ping.rectTransform.Place(w - 140 - 24 - 192, 18, 192, 30);
+        row.Ping = Text(back.transform, "", 18, Ink, TextAlignmentOptions.Right);
+        row.Ping.rectTransform.Place(w - 140 - 24 - 150, 18, 150, 30);
         NoWrap(row.Ping);
+        row.Ping.enableAutoSizing = true;
+        row.Ping.fontSizeMin = 13;
+        row.Ping.fontSizeMax = 18;
         string kick = Loc.T("Kick");
         float kw = UiKit.ChipWidth(kick) + 24;
         row.Kick = new UiKit.Chip(back.transform, kick, w - 16 - kw, (RowHeight - 36) / 2, kw, () => OnKick(row), Red);
         row.Kick.Background.rectTransform.sizeDelta = new Vector2(kw, 36);
+        row.Width = w;
+        row.Friend = IconChipAt(back.transform, "friend", () => OnFriend(row));
+        row.Heart = IconChipAt(back.transform, "heart", () => OnHeart(row));
+        row.Mute = IconChipAt(back.transform, "mute", () => OnMute(row));
+        row.Block = IconChipAt(back.transform, "block", () => OnBlock(row));
+        row.Friend.Hovered = on => Hint(on, () => FriendHint(row));
+        row.Heart.Hovered = on => Hint(on, () => HeartHint(row));
+        row.Mute.Hovered = on => Hint(on, () => CoopSocial.Current?.IsMuted(row.Slot) == true
+            ? Loc.T("Unmute: show their chat lines and stickers again.") : Loc.T("Mute: hide this player's chat lines and stickers."));
+        row.Block.Hovered = on => Hint(on, () => CoopSocial.Current?.IsBlocked(CoopRuntime.Instance?.Session?.PlayerAt(row.Slot)) == true
+            ? Loc.T("Unblock: matchmaking may pair you again.") : Loc.T("Block: muted, and matchmaking never pairs you with this player again."));
         row.Root.SetActive(false);
         return row;
+    }
+
+    /// <summary>A square button with a pixel icon (the rows' social buttons).</summary>
+    private static UiKit.Chip IconChipAt(Transform parent, string icon, System.Action onClick)
+    {
+        var chip = new UiKit.Chip(parent, "", 0, (RowHeight - 36) / 2, IconChip, onClick, Blue);
+        chip.Background.rectTransform.sizeDelta = new Vector2(IconChip, 36);
+        var image = UiKit.Image("Icon", chip.Background.transform, Color.white, PixelIcons.Get(icon));
+        image.preserveAspect = true;
+        image.raycastTarget = false;
+        image.rectTransform.Place((IconChip - 24) / 2, 6, 24, 24);
+        chip.Background.gameObject.SetActive(false);
+        return chip;
+    }
+
+    private string _hintShown;
+
+    // The block list (S5): the players panel shows it instead of the players; Unblock per name.
+    private UiKit.Chip _blockedChip;
+    private bool _showBlocked;
+    private readonly (GameObject root, TextMeshProUGUI name, UiKit.Chip unblock)[] _blockedRows = new (GameObject, TextMeshProUGUI, UiKit.Chip)[Protocol.MaxPlayers];
+    private readonly string[] _blockedKeys = new string[Protocol.MaxPlayers];
+
+    private void BuildBlockList(RectTransform players, float rightX)
+    {
+        float w = 250f;
+        _blockedChip = new UiKit.Chip(players, "", rightX - w, 8, w, () =>
+        {
+            _showBlocked = !_showBlocked;
+            _nextDraw = 0f;
+        }, Blue);
+        _blockedChip.Background.rectTransform.sizeDelta = new Vector2(w, 34);
+        string unblock = Loc.T("Unblock");
+        float uw = UiKit.ChipWidth(unblock) + 24, rowW = Width - 40 - 24;
+        for (int i = 0; i < _blockedRows.Length; i++)
+        {
+            int index = i;
+            var back = UiKit.Image("Blocked", players, RowColor);
+            back.rectTransform.Place(12, 50 + i * (RowHeight + 6), rowW, RowHeight);
+            var name = Text(back.transform, "", 20, Ink);
+            name.richText = false;
+            name.rectTransform.Place(20, 16, rowW - uw - 60, 32);
+            NoWrap(name);
+            var chip = new UiKit.Chip(back.transform, unblock, rowW - 16 - uw, (RowHeight - 36) / 2, uw, () => OnUnblock(index), Orange);
+            chip.Background.rectTransform.sizeDelta = new Vector2(uw, 36);
+            back.gameObject.SetActive(false);
+            _blockedRows[i] = (back.gameObject, name, chip);
+        }
+    }
+
+    private void OnUnblock(int index)
+    {
+        string key = _blockedKeys[index];
+        if (string.IsNullOrEmpty(key))
+            return;
+        string name = "";
+        foreach (var entry in BlockList.All)
+            if (entry.key == key)
+                name = entry.name;
+        BlockList.Remove(key);
+        Plugin.Log.LogInfo("[Coop] block: unblocked from the list (" + BlockList.Count + " left)");
+        Say(Loc.F("{0} is not blocked any more.", name));
+        _nextDraw = 0f;
+    }
+
+    /// <summary>The block list view (newest first, as many as fit) or nothing; true while it is shown.</summary>
+    private bool DrawBlockList()
+    {
+        int count = BlockList.Count;
+        _blockedChip.Background.gameObject.SetActive(count > 0 || _showBlocked);
+        _blockedChip.Label.text = _showBlocked ? Loc.T("Back to the players") : Loc.F("Blocked players ({0})", count);
+        _blockedChip.SetOn(true);
+        if (count == 0 && _showBlocked && !LauncherTest)
+            _showBlocked = false;
+        for (int i = 0; i < _blockedRows.Length; i++)
+        {
+            int at = count - 1 - i;
+            bool shown = _showBlocked && at >= 0;
+            _blockedRows[i].root.SetActive(shown);
+            _blockedKeys[i] = shown ? BlockList.All[at].key : null;
+            if (shown)
+                _blockedRows[i].name.text = BlockList.All[at].name.Length > 0 ? BlockList.All[at].name : "?";
+        }
+        if (_showBlocked)
+        {
+            _playersTitle.text = Loc.T("Blocked players") + (count > _blockedRows.Length ? $"  <color=#9C97C4>{_blockedRows.Length} / {count}</color>" : "");
+            _empty.text = count == 0 ? Loc.T("Nobody blocked.") : "";
+        }
+        return _showBlocked;
+    }
+
+    /// <summary>The mouse on an icon button: what it does, in the message line at the bottom.</summary>
+    private void Hint(bool on, System.Func<string> text)
+    {
+        if (on)
+        {
+            _hintShown = text() ?? "";
+            Say(_hintShown);
+        }
+        else if (_hintShown != null && _message != null && _message.text == _hintShown)
+        {
+            _message.text = "";
+            _hintShown = null;
+        }
+    }
+
+    private static string FriendHint(PlayerRow row)
+    {
+        var social = CoopSocial.Current;
+        var player = CoopRuntime.Instance?.Session?.PlayerAt(row.Slot);
+        if (social == null || player == null)
+            return "";
+        return social.FriendChipOf(player) switch
+        {
+            CoopSocial.FriendChip.Add => Loc.T("Add as Steam friend (opens Steam's friend request)."),
+            CoopSocial.FriendChip.Waiting => Loc.F("Waiting for {0} to agree. Press again to take it back.", player.Name),
+            _ => Loc.T("Share Steam profiles: once both of you pressed it, you can add each other as Steam friends."),
+        };
+    }
+
+    private static string HeartHint(PlayerRow row)
+    {
+        var social = CoopSocial.Current;
+        if (social == null)
+            return "";
+        return social.HeartGiven(row.Slot) ? Loc.T("You gave a heart in this match.")
+            : Loc.T("Give a heart: a thank-you that counts on their matchmaking profile (one per match).");
+    }
+
+    private void OnFriend(PlayerRow row)
+    {
+        var social = CoopSocial.Current;
+        var player = CoopRuntime.Instance?.Session?.PlayerAt(row.Slot);
+        if (social == null || player == null)
+            return;
+        if (social.PressFriend(player) is { } why)
+            Say(why);
+        else
+            Hint(true, () => FriendHint(row));
+        _nextDraw = 0f;
+    }
+
+    private void OnHeart(PlayerRow row)
+    {
+        var social = CoopSocial.Current;
+        var player = CoopRuntime.Instance?.Session?.PlayerAt(row.Slot);
+        if (social == null || player == null)
+            return;
+        if (social.GiveHeart(player))
+            Say(Loc.F("You gave {0} a heart.", player.Name));
+        _nextDraw = 0f;
+    }
+
+    private void OnMute(PlayerRow row)
+    {
+        var player = CoopRuntime.Instance?.Session?.PlayerAt(row.Slot);
+        if (player == null)
+            return;
+        CoopSocial.Current?.ToggleMute(player);
+        Say(CoopSocial.Current?.IsMuted(row.Slot) == true ? Loc.F("{0} is muted.", player.Name) : Loc.F("{0} is not muted any more.", player.Name));
+        _nextDraw = 0f;
+    }
+
+    private void OnBlock(PlayerRow row)
+    {
+        var player = CoopRuntime.Instance?.Session?.PlayerAt(row.Slot);
+        var social = CoopSocial.Current;
+        if (social == null || player == null)
+            return;
+        bool on = social.ToggleBlock(player);
+        Say(on ? Loc.F("{0} is blocked: muted, and matchmaking never pairs you again.", player.Name) : Loc.F("{0} is not blocked any more.", player.Name));
+        _nextDraw = 0f;
+    }
+
+    /// <summary>The row's social buttons right to left before Kick (only the ones that apply), and the ping box left of
+    /// them. Returns the x where the role line has to end.</summary>
+    private float LayoutSocial(PlayerRow row, CoopSession session, RosterEntry player, bool me, bool kick, List<string> roleParts)
+    {
+        var social = CoopSocial.Current;
+        bool test = LauncherTest; // the window test pictures every button
+        bool friend = false, heart = false, mute = false, block = false;
+        if (!me && social != null && social.Session == session)
+        {
+            var friendState = social.FriendChipOf(player);
+            friend = friendState != CoopSocial.FriendChip.Hidden;
+            heart = social.CanHeart(player) || (test && Plugin.CoopHearts?.Value != false);
+            mute = true;
+            block = social.MatchSession || test;
+            if (friend)
+            {
+                if (friendState == CoopSocial.FriendChip.Add)
+                    row.Friend.SetColor(Green, Ink);
+                else if (friendState == CoopSocial.FriendChip.Waiting)
+                    row.Friend.SetColor(Amber, Ink);
+                else
+                    row.Friend.SetColor(Blue, Ink);
+                if (social.MatchSession && social.Friends.TheyOffered(player.Slot) && !social.Friends.Offered(player.Slot))
+                    roleParts.Add($"<color=#8CB4FF>{Loc.T("wants to be Steam friends")}</color>");
+                else if (friendState == CoopSocial.FriendChip.Waiting)
+                    roleParts.Add(Loc.F("waiting for {0} to agree", player.Name));
+            }
+            if (heart)
+            {
+                if (social.HeartGiven(player.Slot))
+                    row.Heart.SetColor(Red, Ink);
+                else
+                    row.Heart.SetColor(PanelEdge, Ink);
+            }
+            bool muted = social.IsMuted(player.Slot);
+            row.Mute.SetColor(muted ? Orange : PanelEdge, Ink);
+            if (muted)
+                roleParts.Add($"<color=#F2A93B>{Loc.T("muted")}</color>");
+            if (block)
+            {
+                bool blocked = social.IsBlocked(player);
+                row.Block.SetColor(blocked ? Red : PanelEdge, Ink);
+                if (blocked)
+                    roleParts.Add($"<color=#E5626A>{Loc.T("blocked")}</color>");
+            }
+        }
+        if (social != null && social.Session == session && social.MatchSession && Plugin.CoopHearts?.Value != false)
+        {
+            // everyone's public hearts, your own too (S2)
+            int hearts = CoopRuntime.Instance?.Matchmaking?.HeartsOf(player.PlayerId) ?? -1;
+            if (hearts > 0)
+                roleParts.Add($"<color=#E5626A>{Loc.P("{0} heart", "{0} hearts", hearts)}</color>");
+        }
+        float x = kick ? row.Kick.Background.rectTransform.anchoredPosition.x - IconGap : row.Width - 16;
+        foreach (var (chip, shown) in new[] { (row.Block, block), (row.Mute, mute), (row.Heart, heart), (row.Friend, friend) })
+        {
+            chip.Background.gameObject.SetActive(shown);
+            if (!shown)
+                continue;
+            x -= IconChip;
+            var rt = chip.Background.rectTransform;
+            rt.anchoredPosition = new Vector2(x, rt.anchoredPosition.y);
+            x -= IconGap;
+        }
+        var ping = row.Ping.rectTransform;
+        ping.anchoredPosition = new Vector2(x - 4 - ping.sizeDelta.x, ping.anchoredPosition.y);
+        return x - 4;
     }
 
     // ---------------------------------------------------------------- buttons
@@ -432,8 +718,12 @@ public sealed class CoopWindow : MonoBehaviour
         }
         else if (matchmaking.Client.Searching)
             matchmaking.Cancel();
-        else if (matchmaking.Start() is { } why)
-            Say(why);
+        else
+        {
+            matchmaking.PlayerStarted();
+            if (matchmaking.Start() is { } why)
+                Say(why);
+        }
         _nextDraw = 0f;
     }
 
@@ -643,6 +933,7 @@ public sealed class CoopWindow : MonoBehaviour
 
         var notes = live ? LiveNotes() : null;
         DrawHealth(session, notes);
+        DrawBalance(session, notes);
         var least = new HashSet<int>();
         if (live && notes != null)
         {
@@ -652,7 +943,8 @@ public sealed class CoopWindow : MonoBehaviour
             least.UnionWith(notes.Notes.LeastProgress(slots, session.LocalSlot));
         }
         int shown = 0;
-        if (live)
+        bool blockList = DrawBlockList();
+        if (live && !blockList)
             foreach (var player in session.Roster)
             {
                 if (shown >= _rows.Length)
@@ -664,6 +956,8 @@ public sealed class CoopWindow : MonoBehaviour
             _rows[i].Slot = -1;
             _rows[i].Root.SetActive(false);
         }
+        if (blockList)
+            return;
         int max = session?.Options.MaxPlayers ?? lobby.MaxPlayers;
         _playersTitle.text = live ? $"{Loc.T("Players")}  <color=#9C97C4>{shown} / {max}</color>" : Loc.T("Players");
         _empty.text = shown > 0 ? "" : Loc.T("Nobody here yet. Host a game and invite a friend, or accept a friend's Steam invite.");
@@ -694,6 +988,10 @@ public sealed class CoopWindow : MonoBehaviour
         var note = notes?.Notes.NoteOf(player.Slot, session.LocalSlot);
         if (note is { } known && known.ClearedLevel != PlayerNote.UnknownProgress)
             parts.Add(known.ClearedLevel < 0 ? Loc.T("no Dark Mirror level cleared") : Loc.F("Dark Mirror {0} cleared", known.ClearedLevel));
+        bool kick = session.IsHost && !me && session.State == SessionState.Active;
+        float roleEnd = LayoutSocial(row, session, player, me, kick, parts);
+        var role = row.Role.rectTransform;
+        role.sizeDelta = new Vector2(Mathf.Max(200, roleEnd - 46), role.sizeDelta.y);
         if (parts.Count == 0)
             parts.Add(Loc.T("player"));
         row.Role.text = string.Join(" · ", parts);
@@ -735,7 +1033,6 @@ public sealed class CoopWindow : MonoBehaviour
                 row.Ping.color = ping < GoodMs ? Green : ping < OkMs ? Amber : Red;
             }
         }
-        bool kick = session.IsHost && !me && session.State == SessionState.Active;
         row.Kick.Background.gameObject.SetActive(kick);
         if (kick)
             row.Kick.SetOn(true);
@@ -759,16 +1056,13 @@ public sealed class CoopWindow : MonoBehaviour
         BalanceSettings table = notes != null ? CoopHostRules.Current?.Balance : null;
         if (table == null)
         {
-            // what this game hosts with: its table (Coop/Balance) at its slider (Coop/EnemyHealth)
-            string text = Plugin.CoopBalanceText?.Value;
-            if (string.IsNullOrWhiteSpace(text) || !_ownBalance.TryParse(text))
-                _ownBalance.ResetToDefaults();
-            _ownBalance.ScaleTo(Plugin.CoopEnemyHealth?.Value ?? BalanceSettings.DefaultTwoPlayers);
+            // what this game hosts with: one value for the whole group (Umut 2026-11-28), or x per player while auto
+            _ownBalance.SetUniform(OwnAuto ? BalanceSettings.AutoValue(players) : Plugin.CoopEnemyHealth?.Value ?? BalanceSettings.DefaultTwoPlayers);
             table = _ownBalance;
         }
-        _healthTitle.text = $"{Loc.T("Enemy health")}   <color=#FFC85A>" + Loc.F("normal {0} · elites {1} · bosses {2}",
-            Times(table.Get(players, EnemyCategory.Normal)), Times(table.Get(players, EnemyCategory.Elite)),
-            Times(table.Get(players, EnemyCategory.Boss))) + "</color>";
+        bool showAuto = (notes == null || session.IsHost) && OwnAuto;
+        _healthTitle.text = $"{Loc.T("Enemy health")}   <color=#FFC85A>" + Times(table.Get(players, EnemyCategory.Normal)) + "</color>"
+                            + (showAuto ? "   <color=#A89F94>" + Loc.T("(follows the party size)") + "</color>" : "");
 
         if (notes == null)
             _healthHint.text = Loc.T("When you host: the arrows set it for everyone in your game.");
@@ -798,7 +1092,7 @@ public sealed class CoopWindow : MonoBehaviour
         }
         else
         {
-            float value = Plugin.CoopEnemyHealth?.Value ?? BalanceSettings.DefaultTwoPlayers;
+            float value = table.Value;
             Toggle(_healthUp, value < BalanceSettings.MaxTwoPlayers - 0.001f, dimOff: true);
             Toggle(_healthDown, value > BalanceSettings.MinTwoPlayers + 0.001f, dimOff: true);
         }
@@ -831,10 +1125,90 @@ public sealed class CoopWindow : MonoBehaviour
         var entry = Plugin.CoopEnemyHealth;
         if (entry == null)
             return;
+        if (OwnAuto)
+        {
+            // the first press leaves "follows the party size": from the value it had (x per player)
+            int players = notes != null ? Mathf.Clamp(notes.Session.Roster.Count, 2, Protocol.MaxPlayers) : 2;
+            entry.Value = BalanceSettings.StepTwoPlayers(BalanceSettings.AutoValue(players), direction);
+            if (Plugin.CoopEnemyHealthAuto != null)
+                Plugin.CoopEnemyHealthAuto.Value = false;
+            _nextDraw = 0f;
+            return;
+        }
         float next = BalanceSettings.StepTwoPlayers(entry.Value, direction);
         if (System.Math.Abs(next - entry.Value) < 0.001f)
             return;
         entry.Value = next;
+        _nextDraw = 0f;
+    }
+
+    private static bool OwnAuto => Plugin.CoopEnemyHealthAuto?.Value != false;
+
+    /// <summary>The balance strip: this run's mode (blind: "?"), what it does; the next run's when the host changed it.
+    /// The host (or a game outside a session: what it would host with) changes Coop/BalanceMode with the arrows.</summary>
+    private void DrawBalance(CoopSession session, CoopPlayerNotes notes)
+    {
+        bool inGame = notes != null;
+        string choice = Coop.Rules.BalanceModes.Choice(Plugin.CoopBalanceMode?.Value);
+        var rules = inGame ? CoopHostRules.Current : null;
+        string shown;
+        string hint;
+        if (rules != null && rules.Balance.Blind)
+        {
+            shown = Loc.T("Random") + " (?)";
+            hint = Loc.T("Random: nobody sees the mode until the run's survey.");
+        }
+        else
+        {
+            string id = rules != null ? rules.Balance.Mode : choice;
+            var mode = Coop.Rules.BalanceModes.Find(id);
+            shown = id == Coop.Rules.BalanceModes.Random || (rules == null && choice == Coop.Rules.BalanceModes.Random)
+                ? Loc.T("Random") : Loc.T(mode.Name);
+            hint = rules == null && choice == Coop.Rules.BalanceModes.Random
+                ? Loc.T("Random: nobody sees the mode until the run's survey.") : Loc.T(mode.About);
+        }
+        bool canChoose = !inGame || session.IsHost;
+        if (inGame && session.IsHost && rules != null)
+        {
+            string run = rules.Balance.Blind ? Coop.Rules.BalanceModes.Random : rules.Balance.Mode;
+            if (run != choice)
+                hint = Loc.F("Next run: {0}", choice == Coop.Rules.BalanceModes.Random ? Loc.T("Random")
+                    : Loc.T(Coop.Rules.BalanceModes.Find(choice).Name)) + "  " + hint;
+        }
+        else if (inGame && !session.IsHost)
+            hint = Loc.T("Set by the host.") + "  " + hint;
+        // the real numbers for normal enemies (or the kinds for Big fights), with this group's enemy health
+        bool blind = rules != null ? rules.Balance.Blind : choice == Coop.Rules.BalanceModes.Random;
+        if (!blind)
+        {
+            var table = rules != null ? rules.Balance : _ownBalance;
+            if (rules == null)
+                _ownBalance.Mode = Coop.Rules.BalanceModes.IsMode(choice) ? choice : Coop.Rules.BalanceModes.Flat;
+            int players = inGame ? Mathf.Clamp(session.Roster.Count, 2, Protocol.MaxPlayers) : 2;
+            var chapter = Singletons.Singleton<Services.Service>.Instance?.levelManager?.currentChapter;
+            int chapters = chapter == null ? 6 : Coop.Rules.BalanceModes.ChaptersOf((int)chapter.type);
+            float first = table.Get(players, EnemyCategory.Normal, 1, chapters), last = table.Get(players, EnemyCategory.Normal, chapters, chapters);
+            if (System.Math.Abs(first - last) > 0.01f)
+                hint += "  " + Loc.F("Chapter 1: x{0}, chapter {1}: x{2}", first.ToString("0.##"), chapters, last.ToString("0.##"));
+            else if (System.Math.Abs(table.Get(players, EnemyCategory.Boss, 1, chapters) - first) > 0.01f)
+                hint += "  " + Loc.F("normal {0} · elites {1} · bosses {2}", Times(first),
+                    Times(table.Get(players, EnemyCategory.Elite, 1, chapters)), Times(table.Get(players, EnemyCategory.Boss, 1, chapters)));
+        }
+        _balanceTitle.text = Loc.T("Balance") + "   <color=#FFC85A>" + shown + "</color>";
+        _balanceHint.text = hint;
+        _balanceLeft.Background.gameObject.SetActive(canChoose);
+        _balanceRight.Background.gameObject.SetActive(canChoose);
+    }
+
+    private void OnBalanceArrow(int direction)
+    {
+        var notes = LiveNotes();
+        if (notes != null && !notes.Session.IsHost)
+            return;
+        var entry = Plugin.CoopBalanceMode;
+        if (entry == null)
+            return;
+        entry.Value = Coop.Rules.BalanceModes.Step(entry.Value, direction);
         _nextDraw = 0f;
     }
 

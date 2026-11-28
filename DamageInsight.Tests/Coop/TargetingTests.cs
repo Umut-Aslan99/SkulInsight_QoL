@@ -90,6 +90,19 @@ public class TargetingTests
     }
 
     [Fact]
+    public void A_downed_target_with_nobody_noticed_gives_way_to_the_nearest_standing_player_in_reach()
+    {
+        // COOP_LOG 74 T7: an adventurer thief stayed on a downed player for 62 s (the other one was 20 u away)
+        var enemy = Enemy(EnemyCategory.Elite);
+        enemy.Update(0, new[] { P(0, 2), P(1, 20, noticed: false) });
+        var players = new[] { P(0, 2, targetable: false), P(1, 20, noticed: false), P(2, 30, noticed: false) };
+        Assert.Equal(-1, enemy.Update(5, players));
+        Assert.Equal(1, enemy.TakeOverFromDown(5, players));
+        Assert.Equal(1, enemy.Target);
+        Assert.Equal(-1, Enemy().TakeOverFromDown(5, new[] { P(0, 2, targetable: false), P(1, 50, inReach: false), P(2, 3, hidden: true) }));
+    }
+
+    [Fact]
     public void Being_hit_by_an_unseen_player_makes_them_the_target()
     {
         var enemy = Enemy();

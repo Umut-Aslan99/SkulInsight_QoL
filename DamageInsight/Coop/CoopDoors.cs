@@ -406,6 +406,7 @@ internal sealed class CoopDoors
     {
         _state = state;
         _stateAt = now;
+        CoopRunJournal.Current?.Door(state);
         _shots = 0;
         if (state.Room == CoopWorld.CurrentRoom())
             _panel.SetDoors(Gates()); // now: the room and its doors are gone while the next one loads

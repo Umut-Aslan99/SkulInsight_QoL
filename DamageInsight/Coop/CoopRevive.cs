@@ -56,6 +56,19 @@ internal sealed class CoopRevive : IDisposable
     private readonly bool[] _down = new bool[PartyState.MaxPlayers];
     private readonly bool[] _canRevive = new bool[PartyState.MaxPlayers];
     private readonly List<Renderer>[] _hidden = new List<Renderer>[PartyState.MaxPlayers];
+    private readonly Character[] _hiddenBody = new Character[PartyState.MaxPlayers]; // the copy whose renderers are off
+
+    /// <summary>The key of this game's own blocks (input, invulnerable): the same across sessions, so a down kept
+    /// through a broken line is released by the next session's revive or by <see cref="EndPendingDown"/>.</summary>
+    private static readonly object BlockKey = new();
+
+    /// <summary>Set by the runtime right before a client's session ends with a broken line (a rejoin will be tried):
+    /// a downed player stays down through it (COOP_LOG 74 A8: before, the end of the session stood them up with the
+    /// room-clear health, and a rejoin gave a free life, GitHub #10 / #11).</summary>
+    internal static bool KeepDownThroughDrop;
+    private static List<Renderer> s_pendingHidden;
+    private static bool s_pendingDown;
+    private static float s_pendingHealth;
     private readonly PlayerDieHeadParts[] _heads = new PlayerDieHeadParts[PartyState.MaxPlayers];
     private readonly List<ReviveEvent> _events = new();
     private readonly NetWriter _writer = new();
@@ -127,13 +140,71 @@ internal sealed class CoopRevive : IDisposable
         _ring.Destroy();
         int local = _session.LocalSlot;
         bool wasDown = IsDown(local);
+        var player = LocalPlayer;
+        if (wasDown && KeepDownThroughDrop && player != null && !_runOver)
+        {
+            // a broken line, a rejoin follows: the body stays hidden, input off, invulnerable; the head goes (the
+            // next session puts it back). The rejoined session's host says how they are down; no rejoin: up again.
+            s_pendingDown = true;
+            s_pendingHidden = _hidden[local];
+            s_pendingHealth = _settings.RoomClearHealth;
+            _hidden[local] = null;
+            _hiddenBody[local] = null;
+            _down[local] = false;
+            RemoveHead(local);
+            CoopTrace.Write("down-kept", CoopWorld.CurrentRoom(), what: "through a broken line", slot: local);
+            Plugin.Log.LogInfo("[Coop] revive: down through the broken line (a rejoin keeps it, playing on alone ends it)");
+        }
         for (int slot = 0; slot < PartyState.MaxPlayers; slot++)
             SetDown(slot, false, false);
+        if (s_pendingDown)
+            return;
         if (wasDown)
             ReviveLocal(_settings.RoomClearHealth, "the session ended");
-        var player = LocalPlayer;
         if (player != null)
-            player.invulnerable.Detach(this);
+            player.invulnerable.Detach(BlockKey);
+    }
+
+    /// <summary>A down kept through a broken line ends without a rejoin (playing on alone, the session left for
+    /// good): the player stands up with the room-clear health, as a session end did before.</summary>
+    internal static void EndPendingDown(string why)
+    {
+        if (!s_pendingDown)
+            return;
+        s_pendingDown = false;
+        var hidden = s_pendingHidden;
+        s_pendingHidden = null;
+        if (hidden != null)
+            foreach (var renderer in hidden)
+                if (renderer != null)
+                    renderer.enabled = true;
+        PlayerInput.blocked.Detach(BlockKey);
+        var player = LocalPlayer;
+        if (player == null || player.health == null)
+            return;
+        player.invulnerable.Detach(BlockKey);
+        player.health.Revive(Math.Max(1.0, player.health.maximumHealth * s_pendingHealth));
+        CoopTrace.Write("back-up", CoopWorld.CurrentRoom(), what: why, amount: player.health.currentHealth);
+        Plugin.Log.LogInfo("[Coop] revive: up again (" + why + ")");
+    }
+
+    /// <summary>The rejoined session takes over a down kept through the broken line: still down here, and the host
+    /// hears it (its rules still have them down and answer with how: revive or room clear).</summary>
+    private void AdoptPendingDown(Character me, int local)
+    {
+        if (!s_pendingDown || me == null || !PartyState.IsSlot(local) || _session.State != SessionState.Active)
+            return;
+        s_pendingDown = false;
+        _hidden[local] = s_pendingHidden;
+        _hiddenBody[local] = me;
+        s_pendingHidden = null;
+        _down[local] = true;
+        _canRevive[local] = false;
+        SpawnHead(local, me);
+        CoopTrace.Write("down-rejoined", CoopWorld.CurrentRoom(), slot: local);
+        if (_session.IsHost)
+            return; // (only a client keeps a down through a drop)
+        Send(ReviveMessage.Down());
     }
 
     // ------------------------------------------------------------------ every frame
@@ -145,15 +216,38 @@ internal sealed class CoopRevive : IDisposable
         {
             bool here = _session.PlayerAt(slot) != null;
             if (here && !_party.IsConnected(slot))
+            {
                 _party.Join(slot);
+                // back after a broken line while down: every game (theirs too) hears the down again (A8)
+                if (_session.IsHost && _rules.Reannounce(slot, now))
+                    Flush();
+            }
             else if (!here && _party.IsConnected(slot))
             {
                 _party.Leave(slot);
                 SetDown(slot, false, false);
             }
+            // a down player's copy built anew (a rejoin, a new skull's body): its renderers go off again; before, a
+            // rejoined down player's copy stood at 0 HP (Umut's picture 2026-11-26)
+            if (_down[slot] && slot != _session.LocalSlot)
+            {
+                var body = _playerOf(slot);
+                if (body != null && body != _hiddenBody[slot])
+                {
+                    Unhide(slot);
+                    Hide(slot, body);
+                    if (_heads[slot] == null)
+                        SpawnHead(slot, body);
+                }
+            }
         }
         var me = LocalPlayer;
         int local = _session.LocalSlot;
+        AdoptPendingDown(me, local);
+        if (InCastle())
+            for (int slot = 0; slot < PartyState.MaxPlayers; slot++)
+                if (_down[slot])
+                    SetDown(slot, false, false); // nobody is down in a castle (no health given: the game reset them)
         _ring.PromptSlot = -1; // LocalHold names the player whose ring shows the key
         if (me != _player)
         {
@@ -168,7 +262,7 @@ internal sealed class CoopRevive : IDisposable
         if (_graceUntil > 0 && now > _graceUntil && me != null)
         {
             _graceUntil = 0;
-            me.invulnerable.Detach(this);
+            me.invulnerable.Detach(BlockKey);
         }
         if (_session.IsHost)
             HostRoom(now);
@@ -237,6 +331,12 @@ internal sealed class CoopRevive : IDisposable
         var map = Map.Instance;
         if (world == null || map == null || !world.RoomLoaded || world.Busy)
             return;
+        if (InCastle())
+        {
+            if (_rules.IsRunOver || _party.ActiveCount < _party.ConnectedCount)
+                _rules.NewRun(); // the run is behind them (A10): no "back at room clear" in the castle
+            return;
+        }
         uint room = CoopWorld.CurrentRoom();
         bool enemies = Enemies(map);
         if (room != _roomId)
@@ -263,6 +363,12 @@ internal sealed class CoopRevive : IDisposable
         }
         _rules.Update(now);
         Flush();
+    }
+
+    private static bool InCastle()
+    {
+        var chapter = Singleton<Service>.Instance?.levelManager?.currentChapter;
+        return chapter != null && chapter.type is Chapter.Type.Castle or Chapter.Type.HardmodeCastle;
     }
 
     private static bool Enemies(Map map)
@@ -551,8 +657,8 @@ internal sealed class CoopRevive : IDisposable
             if (local && body != null)
             {
                 body.CancelAction();
-                PlayerInput.blocked.Attach(this);
-                body.invulnerable.Attach(this);
+                PlayerInput.blocked.Attach(BlockKey);
+                body.invulnerable.Attach(BlockKey);
                 _graceUntil = 0;
             }
             return;
@@ -561,7 +667,7 @@ internal sealed class CoopRevive : IDisposable
         RemoveHead(slot);
         if (local)
         {
-            PlayerInput.blocked.Detach(this);
+            PlayerInput.blocked.Detach(BlockKey);
             _watching = null;
             if (body != null)
                 Track(body);
@@ -575,7 +681,7 @@ internal sealed class CoopRevive : IDisposable
             return;
         player.health.Revive(Math.Max(1.0, player.health.maximumHealth * fraction));
         _graceUntil = Now + 2.0; // not hit again in the moment they stand up
-        player.invulnerable.Attach(this);
+        player.invulnerable.Attach(BlockKey);
         CoopTrace.Write("back-up", CoopWorld.CurrentRoom(), what: why, amount: player.health.currentHealth, slot: _session.LocalSlot);
     }
 
@@ -586,9 +692,9 @@ internal sealed class CoopRevive : IDisposable
         var handler = player != null ? player.GetComponent<HandlePlayerDeath>() : null;
         int local = _session.LocalSlot;
         RemoveHead(local);
-        PlayerInput.blocked.Detach(this);
+        PlayerInput.blocked.Detach(BlockKey);
         if (player != null)
-            player.invulnerable.Detach(this);
+            player.invulnerable.Detach(BlockKey);
         if (handler == null)
             return;
         _passDeath = true;
@@ -606,6 +712,7 @@ internal sealed class CoopRevive : IDisposable
     {
         if (_hidden[slot] != null)
             return;
+        _hiddenBody[slot] = body;
         var list = new List<Renderer>();
         foreach (var renderer in body.GetComponentsInChildren<Renderer>(true))
             if (renderer.enabled)
@@ -620,6 +727,7 @@ internal sealed class CoopRevive : IDisposable
     {
         var list = _hidden[slot];
         _hidden[slot] = null;
+        _hiddenBody[slot] = null;
         if (list == null)
             return;
         foreach (var renderer in list)
@@ -709,7 +817,13 @@ internal sealed class CoopRevive : IDisposable
         if (_session.IsHost)
         {
             if (m.Kind == ReviveMessageKind.Down)
-                _rules.OnDowned(message.FromSlot, Now);
+            {
+                // already down in the rules (a rejoin, a lost answer): say it again instead of ignoring it (A8)
+                if (_party.IsDown(message.FromSlot))
+                    _rules.Reannounce(message.FromSlot, Now);
+                else
+                    _rules.OnDowned(message.FromSlot, Now);
+            }
             else if (m.Kind == ReviveMessageKind.Final)
             {
                 CoopTrace.Write("final-death-of", CoopWorld.CurrentRoom(), what: "a game-over scene", slot: message.FromSlot);
@@ -730,6 +844,7 @@ internal sealed class CoopRevive : IDisposable
     private void Apply(in ReviveMessage m)
     {
         int local = _session.LocalSlot;
+        CoopRunJournal.Current?.Revive(m);
         switch (m.Event)
         {
             case ReviveEventKind.Downed:
@@ -793,6 +908,28 @@ internal sealed class CoopRevive : IDisposable
             var revive = Current;
             if (revive != null)
                 revive._finalDeath = false; // taken by LocalDowned, or the kill did not lead to a death
+        }
+    }
+
+    /// <summary>
+    /// The game clears every ability of a character whose health reached 0 (CharacterAbilityManager.OnDied: items'
+    /// effects, buffs; then it stops listening). A downed player stands up again, so nothing may be cleared: after a
+    /// revive their items did nothing (Idol of the Forgotten and all others; inscriptions came back with the next
+    /// synergy update; GitHub #7, COOP_LOG 74 A5). The final death (everyone down, a game-over scene) clears as usual.
+    /// </summary>
+    [HarmonyPatch(typeof(CharacterAbilityManager), "OnDied")]
+    public static class KeepAbilitiesWhenDown
+    {
+        private static bool Prefix(CharacterAbilityManager __instance)
+        {
+            var revive = Current;
+            if (revive == null || revive._passDeath || revive._finalDeath || !revive.Active)
+                return true;
+            var player = LocalPlayer;
+            if (player == null || __instance._character != player)
+                return true;
+            CoopTrace.Write("abilities-kept", CoopWorld.CurrentRoom(), amount: __instance.Count, slot: revive._session.LocalSlot);
+            return false;
         }
     }
 

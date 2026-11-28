@@ -199,6 +199,9 @@ public static class UiKit
         /// <summary>Off for a button that plays its own sound (the What's new button closes with the close sound).</summary>
         public bool ClickSound = true;
 
+        /// <summary>The mouse came onto the chip (true) or left it: icon chips show what they do (Co-op window rows).</summary>
+        public Action<bool> Hovered;
+
         public Chip(Transform parent, string label, float x, float y, float width, Action onClick, Color? onColor = null)
         {
             _onColor = onColor ?? ChipOn;
@@ -227,6 +230,7 @@ public static class UiKit
                     MenuSounds.Play(MenuSounds.Kind.Select);
                 _hovered = hovered;
                 Paint();
+                Hovered?.Invoke(hovered);
             };
         }
 

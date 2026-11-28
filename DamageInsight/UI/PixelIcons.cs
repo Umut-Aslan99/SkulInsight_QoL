@@ -173,6 +173,49 @@ public static class PixelIcons
             "yy.......yy",
             "...........",
         },
+        // 0.18.0 social co-op (SPECS_0.18.0): the Co-op window's row buttons.
+        ["friend"] = new[]
+        {
+            "..wwww.....",
+            ".wwwwww....",
+            ".wkwwkw....",
+            ".wwwwww....",
+            "..wggw.....",
+            "...........",
+            ".wwww..eee.",
+            "wwwwwweeEee",
+            "wwwwwweEEEe",
+            "wwwwwweeEee",
+            "wwwwww.eee.",
+        },
+        ["mute"] = new[]
+        {
+            "rr.........",
+            ".rrwwwwww..",
+            ".wrrwwwwww.",
+            ".wkrrkwwkw.",
+            ".wwwrrwwww.",
+            "..wwwrrww..",
+            "..ww..rr...",
+            ".w.....rr..",
+            "........rr.",
+            ".........rr",
+            "...........",
+        },
+        ["block"] = new[]
+        {
+            "...rrrrr...",
+            ".rr.....rr.",
+            ".rrr.....r.",
+            "r..rr.....r",
+            "r...rr....r",
+            "r....rr...r",
+            "r.....rr..r",
+            "r......rr.r",
+            ".r......rr.",
+            ".rr.....rr.",
+            "...rrrrr...",
+        },
         ["heart"] = new[]
         {
             "...........",

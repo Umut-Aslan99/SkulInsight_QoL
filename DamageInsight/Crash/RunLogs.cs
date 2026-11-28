@@ -39,8 +39,13 @@ public sealed class RunLogs : MonoBehaviour
 
     private sealed class Run
     {
-        public int Seed, Level, Rooms, Players, Slot;
-        public bool Host, DarkMirror;
+        public int Seed, Level, Rooms, Players, Slot, Rejoins;
+        public ulong RunId; // the party's shared run id (CoopWorld.RunId) once known: the key both sides send
+        public string Balance = ""; // the run's balance mode (docs/coop/BALANCE_VOTE.md)
+        public bool Blind;
+        public int MaxChapter; // the highest run chapter reached (1-6): the survey asks about these
+        public float Multiplier;
+        public bool Host, DarkMirror, Paused;
         public uint FirstRoom, LastRoom;
         public string HostName = "", Trace;
         public long TraceFrom;
@@ -51,8 +56,10 @@ public sealed class RunLogs : MonoBehaviour
     public static bool AskOpen { get; private set; }
 
     private Run _run;
-    private Run _pending;           // ended while the answer is "Ask": sent once the player says Yes
-    private string _pendingEnd = "";
+    // runs that ended while the answer is "Ask": all sent once the player says Yes. Before, only the newest waited:
+    // a 105-room run was replaced by the next 1-room run before the answer (COOP_LOG 74, 李逍遥CHEN 11-24)
+    private readonly List<(Run Run, string End)> _pending = new();
+    private const int MaxPending = 4;
     private float _nextCheck, _castleSince = -1f;
     private Canvas _ask;
 
@@ -65,6 +72,17 @@ public sealed class RunLogs : MonoBehaviour
     {
         if (_instance != null && _instance._ask == null)
             Patches.Guard.Run("Co-op run logs (test)", _instance.ShowAsk);
+    }
+
+    /// <summary>The window test closes the question again ("not now": nothing changes).</summary>
+    internal static void TestCloseAsk()
+    {
+        if (_instance != null && _instance._ask != null)
+        {
+            Destroy(_instance._ask.gameObject);
+            _instance._ask = null;
+            AskOpen = false;
+        }
     }
 
     private void Update()
@@ -88,6 +106,17 @@ public sealed class RunLogs : MonoBehaviour
             if (active && !castle && levels.player != null && !world.Busy)
                 Begin(world, chapter);
         }
+        else if (!active && !castle && (CoopRuntime.Instance?.Reconnecting == true || CoopRuntime.Instance?.WaitingForRejoin == true))
+        {
+            // a broken line, a rejoin is tried: the same run goes on after it (before: every rejoin ended the run
+            // log and began one with a new key, and "Ask" kept only the newest piece: UBDuck's 6 drops left one
+            // room of a 112-room run on the server, COOP_LOG 74 A2)
+            if (!_run.Paused)
+            {
+                _run.Paused = true;
+                Plugin.Log.LogInfo("[Coop] run logs: run paused (a rejoin is tried)");
+            }
+        }
         else if (!active || castle)
         {
             var run = _run;
@@ -96,6 +125,26 @@ public sealed class RunLogs : MonoBehaviour
         }
         else
         {
+            if (_run.Paused)
+            {
+                _run.Paused = false;
+                _run.Rejoins++;
+                Plugin.Log.LogInfo($"[Coop] run logs: run goes on after rejoin {_run.Rejoins}");
+            }
+            if (CoopWorld.RunId != 0 && _run.Seed == Data.GameData.Save.instance.randomSeed)
+                _run.RunId = CoopWorld.RunId;
+            var rules = CoopHostRules.Current;
+            if (rules != null && Level.Chapter.Type.Castle != Singleton<Service>.Instance?.levelManager?.currentChapter?.type)
+            {
+                _run.Balance = rules.Balance.Mode;
+                _run.Blind = rules.Balance.Blind;
+                _run.Multiplier = rules.Balance.Get(2, Coop.Rules.EnemyCategory.Normal);
+                var type = Singleton<Service>.Instance?.levelManager?.currentChapter?.type;
+                if (type != null)
+                    _run.MaxChapter = Math.Max(_run.MaxChapter, Coop.Rules.BalanceModes.ChapterOf((int)type.Value));
+            }
+            if (_run.DarkMirror && Data.GameData.HardmodeProgress.hardmodeLevel > 0)
+                _run.Level = Data.GameData.HardmodeProgress.hardmodeLevel; // the borrowed host's level once it came
             uint room = CoopWorld.CurrentRoom();
             if (room != 0 && room != _run.LastRoom)
             {
@@ -104,7 +153,7 @@ public sealed class RunLogs : MonoBehaviour
                 _run.Rooms++;
             }
         }
-        if (_pending != null && _ask == null && Plugin.CoopSendRunLogs?.Value == RunLogsChoice.Ask)
+        if (_pending.Count > 0 && _ask == null && Plugin.CoopSendRunLogs?.Value == RunLogsChoice.Ask)
             MaybeAsk(castle && levels?.player != null);
     }
 
@@ -137,9 +186,20 @@ public sealed class RunLogs : MonoBehaviour
         Plugin.Log.LogInfo($"[Coop] run logs: run started ({(_run.Host ? "host" : "client")}, {chapter.type})");
     }
 
+    /// <summary>The party's shared run id when the host sent one (every side the same key, also after a late join or a
+    /// rejoin); before it came (an older host), seed + first room + host name as in 0.17.1-0.17.3.</summary>
+    private static string KeyOf(Run run) =>
+        run.RunId != 0 ? ReportPayload.RunKeyOf(run.RunId) : ReportPayload.RunKey(run.Seed, run.FirstRoom, run.HostName);
+
     private void End(Run run, string end)
     {
-        Plugin.Log.LogInfo($"[Coop] run logs: run ended ({end}, {run.Rooms} rooms, key {ReportPayload.RunKey(run.Seed, run.FirstRoom, run.HostName)})");
+        if (run.Balance.Length > 0)
+            BalanceSurvey.Offer(new BalanceSurvey.RunFacts
+            {
+                Key = KeyOf(run), Mode = run.Balance, Blind = run.Blind, DarkMirror = run.DarkMirror, MaxChapter = run.MaxChapter,
+                Players = run.Players, Level = run.DarkMirror ? run.Level : 0, Rooms = run.Rooms, Multiplier = run.Multiplier,
+            });
+        Plugin.Log.LogInfo($"[Coop] run logs: run ended ({end}, {run.Rooms} rooms, key {KeyOf(run)})");
         if (run.FirstRoom == 0 || Coop.Testing.CoopLaunch.Current.FromLauncher)
             return; // never got into a room; test copies track and log, never send or ask
         switch (Plugin.CoopSendRunLogs?.Value ?? RunLogsChoice.Ask)
@@ -148,8 +208,9 @@ public sealed class RunLogs : MonoBehaviour
                 Send(run, end);
                 break;
             case RunLogsChoice.Ask:
-                _pending = run; // the newest run waits for the answer
-                _pendingEnd = end;
+                _pending.Add((run, end)); // every run waits for the answer (the newest few)
+                if (_pending.Count > MaxPending)
+                    _pending.RemoveAt(0);
                 break;
         }
     }
@@ -159,10 +220,10 @@ public sealed class RunLogs : MonoBehaviour
     private void Send(Run run, string end)
     {
         CoopTrace.Flush();
-        string key = ReportPayload.RunKey(run.Seed, run.FirstRoom, run.HostName);
+        string key = KeyOf(run);
         string json = ReportPayload.RunJson(key, run.Host, run.Slot, MyPluginInfo.PLUGIN_VERSION, Application.version,
             run.DarkMirror ? "darkmirror" : "normal", run.DarkMirror ? run.Level : 0, run.Rooms,
-            (int)(Time.realtimeSinceStartup - run.Started), run.Players, end);
+            (int)(Time.realtimeSinceStartup - run.Started), run.Players, end, run.Balance, run.Blind);
         var parts = new List<ZipPart> { new() { Name = "run.json", Data = Encoding.UTF8.GetBytes(json) } };
         if (run.Trace != null)
             parts.Add(new ZipPart { Name = "CoopTrace/" + Path.GetFileName(run.Trace), Path = run.Trace, From = run.TraceFrom, Cuttable = true });
@@ -174,7 +235,7 @@ public sealed class RunLogs : MonoBehaviour
         var report = new StringBuilder();
         report.AppendLine("SkulInsight co-op run logs, " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture));
         report.Append(CrashReporter.Header());
-        report.AppendLine($"Run: key {key}, {(run.Host ? "host" : "client " + run.Slot)}, {run.Rooms} rooms, end {end}, trace from byte {run.TraceFrom}");
+        report.AppendLine($"Run: key {key}, {(run.Host ? "host" : "client " + run.Slot)}, {run.Rooms} rooms, end {end}, rejoins {run.Rejoins}, balance {(run.Balance.Length > 0 ? run.Balance : "?")}{(run.Blind ? " (blind)" : "")}, trace from byte {run.TraceFrom}");
         report.AppendLine("Mods: " + string.Join(", ", System.Linq.Enumerable.Select(BepInEx.Bootstrap.Chainloader.PluginInfos.Values,
             p => p.Metadata.Name + " " + p.Metadata.Version)));
         report.AppendLine("Co-op setup: " + Coop.CoopConflicts.Summary);
@@ -195,18 +256,31 @@ public sealed class RunLogs : MonoBehaviour
             yield break;
         }
         string server = (Plugin.DailyServer?.Value ?? "").TrimEnd('/');
-        using var request = new UnityWebRequest(server + ReportPayload.RunLogsPath, UnityWebRequest.kHttpVerbPOST)
+        // a broken upload tries again (wwke's "Failed to receive data" lost a run, COOP_LOG 74); a refusal of the
+        // server (4xx but "too many") does not
+        for (int attempt = 1; attempt <= UploadTries; attempt++)
         {
-            uploadHandler = new UploadHandlerRaw(pack.Result),
-            downloadHandler = new DownloadHandlerBuffer(),
-            timeout = 120,
-        };
-        request.SetRequestHeader("Content-Type", "application/zip");
-        request.SetRequestHeader("User-Agent", "SkulInsight/" + MyPluginInfo.PLUGIN_VERSION);
-        yield return request.SendWebRequest();
-        Plugin.Log.LogInfo($"[Coop] run logs: {key} sent ({pack.Result.Length / 1024} KB), answer " +
-                           (request.result is UnityWebRequest.Result.Success or UnityWebRequest.Result.ProtocolError ? request.responseCode.ToString() : request.error));
+            using var request = new UnityWebRequest(server + ReportPayload.RunLogsPath, UnityWebRequest.kHttpVerbPOST)
+            {
+                uploadHandler = new UploadHandlerRaw(pack.Result),
+                downloadHandler = new DownloadHandlerBuffer(),
+                timeout = 120,
+            };
+            request.SetRequestHeader("Content-Type", "application/zip");
+            request.SetRequestHeader("User-Agent", "SkulInsight/" + MyPluginInfo.PLUGIN_VERSION);
+            yield return request.SendWebRequest();
+            bool answered = request.result is UnityWebRequest.Result.Success or UnityWebRequest.Result.ProtocolError;
+            Plugin.Log.LogInfo($"[Coop] run logs: {key} sent ({pack.Result.Length / 1024} KB), answer " +
+                               (answered ? request.responseCode.ToString() : request.error) + (attempt > 1 ? $" (try {attempt})" : ""));
+            long code = request.responseCode;
+            if (answered && (code is >= 200 and < 300 || code is >= 400 and < 500 && code != 429))
+                yield break;
+            if (attempt < UploadTries)
+                yield return new WaitForSecondsRealtime(60f * attempt);
+        }
     }
+
+    private const int UploadTries = 3;
 
     // ---------------------------------------------------------------- the question (asked once)
 
@@ -280,14 +354,15 @@ public sealed class RunLogs : MonoBehaviour
         _ask = null;
         AskOpen = false;
         MenuSounds.Play(MenuSounds.Kind.Close);
-        var pending = _pending;
-        _pending = null; // "Not now": this run is not sent, the next one asks again
+        var pending = _pending.ToArray();
+        _pending.Clear(); // "Not now": these runs are not sent, the next one asks again
         if (choice == RunLogsChoice.Ask)
             return;
         if (Plugin.CoopSendRunLogs != null)
             Plugin.CoopSendRunLogs.Value = choice;
         Plugin.Log.LogInfo("[Coop] run logs: the answer is " + choice);
-        if (choice == RunLogsChoice.Yes && pending != null)
-            Patches.Guard.Run("Co-op run logs (send)", () => Send(pending, _pendingEnd));
+        if (choice == RunLogsChoice.Yes)
+            foreach (var (run, end) in pending)
+                Patches.Guard.Run("Co-op run logs (send)", () => Send(run, end));
     }
 }

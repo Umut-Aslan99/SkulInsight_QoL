@@ -49,7 +49,7 @@ internal sealed class CoopWorld
     private readonly CatchUp _catchUp = new();
     private RunSpot? _hostSpot;
     private double _nextHostRoom;
-    private bool _gaveUpLogged;
+    private bool _gaveUpLogged, _castleWaitLogged;
     // Scene watchdog: the host's last "in a story scene", and since when this game's scene look outlasts it.
     private bool _hostInScene, _sentInScene;
     private double _sceneSince = -1;
@@ -75,7 +75,13 @@ internal sealed class CoopWorld
         session.RegisterHandler(MessageType.RunStart, OnRunStart);
         session.RegisterHandler(MessageType.StagePath, OnStagePath);
         session.RegisterHandler(MessageType.NextMap, OnNextMap);
-        session.RegisterHandler(MessageType.HostRoom, (m, r) => _hostSpot = WorldMessages.ReadHostRoom(r, out _hostInScene, out _hostDarkMirrorLevel));
+        session.RegisterHandler(MessageType.HostRoom, (m, r) =>
+        {
+            _hostSpot = WorldMessages.ReadHostRoom(r, out _hostInScene, out _hostDarkMirrorLevel, out ulong runId);
+            if (runId != 0)
+                s_runId = runId;
+            KeepHostLevel();
+        });
         session.RegisterHandler(MessageType.RoomReady, (m, r) => _barrier.Reached(m.FromSlot, WorldMessages.ReadRoomReady(r)));
         if (session.IsHost)
             session.SetRelay(MessageType.RoomReady);
@@ -188,6 +194,7 @@ internal sealed class CoopWorld
     {
         _runStart = WorldMessages.ReadRunStart(payload, out _runStartLevel);
         _runStartSince = Time.realtimeSinceStartupAsDouble;
+        _catchUp.RunStarted(_runStart.Value.seed);
         Plugin.Log.LogInfo($"[Coop] the host starts the run: {(Chapter.Type)_runStart.Value.chapter}, seed {_runStart.Value.seed}");
     }
 
@@ -406,8 +413,31 @@ internal sealed class CoopWorld
             return;
         _sentInScene = InScene();
         _writer.Reset();
-        WorldMessages.WriteHostRoom(_writer, spot.Value, _sentInScene, Data.GameData.HardmodeProgress.hardmodeLevel);
+        WorldMessages.WriteHostRoom(_writer, spot.Value, _sentInScene, Data.GameData.HardmodeProgress.hardmodeLevel,
+            spot.Value.Castle ? 0 : HostRunId(spot.Value.Seed));
         _session.Broadcast(MessageType.HostRoom, _writer, Delivery.Reliable);
+    }
+
+    /// <summary>
+    /// The run's id, the same on every game of the party (Umut 2026-11-28: "a run ID for every run that started, and
+    /// each player puts the run ID into the logs"): the host makes it when its run begins (a new seed) and sends it with
+    /// every room report; clients keep the host's. The run logs use it as their key, so a late join, a rejoin or a
+    /// client that came a room late still pairs with the host (before: seed + first room + host name, COOP_LOG 74 A2).
+    /// Static: it outlives a session that broke and came back. 0 = none yet.
+    /// </summary>
+    internal static ulong RunId => s_runId;
+    private static ulong s_runId;
+    private static int s_runIdSeed;
+
+    private static ulong HostRunId(int seed)
+    {
+        if (s_runId == 0 || s_runIdSeed != seed)
+        {
+            var bytes = Guid.NewGuid().ToByteArray();
+            s_runId = BitConverter.ToUInt64(bytes, 0) | 1UL; // never 0
+            s_runIdSeed = seed;
+        }
+        return s_runId;
     }
 
     /// <summary>A story scene shows (its letterbox: only scenes use it, menus don't).</summary>
@@ -493,6 +523,22 @@ internal sealed class CoopWorld
         return release.Count;
     }
 
+    /// <summary>
+    /// Client in a Dark Mirror run chapter, the host in the same run: the run is at the host's level. A drop ends the
+    /// session (Dispose gives back this game's own level) and the rejoin lands in the same chapter, where no run start
+    /// and no chapter jump borrows again: UBDuck played DM 8 in a DM 10 run after his rejoins (COOP_LOG 74, A1).
+    /// </summary>
+    private void KeepHostLevel()
+    {
+        if (!IsClient || _hostSpot is not { Castle: false } host || !DarkMirrorLevel.IsRunChapter(host.Chapter))
+            return;
+        var own = OwnSpot();
+        if (own is not { Castle: false } spot || !DarkMirrorLevel.IsRunChapter(spot.Chapter) || spot.Seed != host.Seed)
+            return;
+        if (Data.GameData.HardmodeProgress.hardmodeLevel != _hostDarkMirrorLevel || !DarkMirrorLevel.Borrowed)
+            DarkMirrorLevel.Borrow(_hostDarkMirrorLevel);
+    }
+
     /// <summary>Client: out of step with the host for 3 s with nothing on the way: go to the host's room.</summary>
     private void CheckInStep(double now)
     {
@@ -510,6 +556,18 @@ internal sealed class CoopWorld
         {
             case CatchUpStep.InStep:
                 _gaveUpLogged = false;
+                _castleWaitLogged = false;
+                break;
+            case CatchUpStep.WaitInCastle:
+                // REVIEW(fable): SPECS_0.17.4 J. No catch-up from a castle into a run this game didn't start or left.
+                if (!_castleWaitLogged)
+                {
+                    _castleWaitLogged = true;
+                    Plugin.Log.LogInfo($"[Coop] this game is in its castle, the host in {_hostSpot}: waiting in the castle until the host's run is over");
+                    CoopTrace.Write("castle-wait", what: _hostSpot.ToString());
+                    _nextNotice = 0;
+                    Notice(Loc.T("Your run is over: wait here until the host's run ends."));
+                }
                 break;
             case CatchUpStep.Jump:
                 _catchUp.Jumped(_hostSpot.Value);
@@ -555,7 +613,16 @@ internal sealed class CoopWorld
                 levels.Load((Chapter.Type)to.Chapter);
             }
             else
+            {
+                if (DarkMirrorLevel.IsRunChapter(to.Chapter))
+                    DarkMirrorLevel.Borrow(_hostDarkMirrorLevel);
                 levels.currentChapter.Enter(to.Stage, to.Path, to.Node);
+                // the game sets the stage's node only when a door is used (StageInfo.Next): after Enter the old one
+                // stayed, the next check saw "node 1" in the host's node-0 room and reloaded it 3 times (COOP_LOG 74 A4)
+                var stage = levels.currentChapter.currentStage;
+                if (stage != null)
+                    stage.nodeIndex = (Level.NodeIndex)to.Node;
+            }
         }
         catch (Exception e)
         {

@@ -105,10 +105,36 @@ public static class DamageLog
         Version++;
     }
 
+    private static int _runSeed;
+
     public static void StartRoom()
     {
+        ClearAtNewRun();
         Rooms.Add(new RoomInfo(Rooms.Count + 1, DescribeCurrentRoom(), UnityEngine.Time.time));
         Version++;
+    }
+
+    /// <summary>A room of a run with another seed than the last run's: a new run, the log starts empty (Tythos
+    /// 2026-11-13: "All rooms" showed every run; setting Combat Log/ClearEachRun). The castle keeps the last run.</summary>
+    private static void ClearAtNewRun()
+    {
+        try
+        {
+            var chapter = Singleton<Service>.Instance?.levelManager?.currentChapter;
+            if (chapter == null || chapter.type is not (>= Chapter.Type.Chapter1 and <= Chapter.Type.Chapter5
+                    or >= Chapter.Type.HardmodeChapter1 and <= Chapter.Type.HardmodeChapter6))
+                return;
+            int seed = Data.GameData.Save.instance.randomSeed;
+            if (seed == _runSeed)
+                return;
+            _runSeed = seed;
+            if (Plugin.CombatLogClearEachRun?.Value != false && Records.Count > 0)
+                Clear();
+        }
+        catch (Exception)
+        {
+            // no save yet: nothing to compare
+        }
     }
 
     public static void Add(Character target, in Damage damage, double dealt)

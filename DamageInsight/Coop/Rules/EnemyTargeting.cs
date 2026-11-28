@@ -143,6 +143,28 @@ public sealed class EnemyTargeting
         return Target;
     }
 
+    /// <summary>
+    /// The game's own target is down or dead and nobody is near enough to be noticed: the nearest player who can be
+    /// kept (standing, in reach, not hidden) is taken anyway; -1 = nobody. Before, the enemy stayed on the body
+    /// (Update let go, the game kept its target): an adventurer thief on a downed player for 62 s (Tythos's "aggro
+    /// stays locked on a dead teammate", COOP_LOG 74 T7).
+    /// </summary>
+    public int TakeOverFromDown(double now, IReadOnlyList<TargetCandidate> players)
+    {
+        int nearest = -1;
+        float best = float.MaxValue;
+        for (int i = 0; i < players.Count; i++)
+        {
+            if (!players[i].CanKeep || players[i].Distance >= best)
+                continue;
+            best = players[i].Distance;
+            nearest = players[i].Slot;
+        }
+        if (nearest >= 0)
+            SwitchTo(nearest, now);
+        return nearest;
+    }
+
     public void Reset()
     {
         Target = _attacker = -1;

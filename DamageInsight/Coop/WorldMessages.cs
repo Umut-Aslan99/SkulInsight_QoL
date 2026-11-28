@@ -105,7 +105,7 @@ public static class WorldMessages
         (r.ReadInt32(), r.ReadString(128), r.ReadInt16(), r.ReadByte());
 
     // HostRoom: [castle bool][seed i32][chapter u8][stage u8][path i16][node u8][in a scene bool][Dark Mirror level u8]
-    public static void WriteHostRoom(NetWriter w, RunSpot spot, bool inScene = false, int darkMirrorLevel = 0)
+    public static void WriteHostRoom(NetWriter w, RunSpot spot, bool inScene = false, int darkMirrorLevel = 0, ulong runId = 0)
     {
         w.WriteBool(spot.Castle);
         w.WriteInt32(spot.Seed);
@@ -115,6 +115,8 @@ public static class WorldMessages
         w.WriteByte((byte)spot.Node);
         w.WriteBool(inScene);
         w.WriteByte((byte)Math.Max(0, Math.Min(255, darkMirrorLevel)));
+        if (runId != 0)
+            w.WriteUInt64(runId); // optional tail (0.17.4): the run's id for the run logs; older readers stop before it
     }
 
     public static RunSpot ReadHostRoom(NetReader r) => ReadHostRoom(r, out _, out _);
@@ -123,11 +125,16 @@ public static class WorldMessages
 
     /// <param name="inScene">The host shows a story scene (its letterbox is on).</param>
     /// <param name="darkMirrorLevel">The host's Dark Mirror level (a catch-up into a DM run plays at it).</param>
-    public static RunSpot ReadHostRoom(NetReader r, out bool inScene, out int darkMirrorLevel)
+    public static RunSpot ReadHostRoom(NetReader r, out bool inScene, out int darkMirrorLevel) =>
+        ReadHostRoom(r, out inScene, out darkMirrorLevel, out _);
+
+    /// <param name="runId">The host's id of the run it plays (0: none, the castle, or an older host).</param>
+    public static RunSpot ReadHostRoom(NetReader r, out bool inScene, out int darkMirrorLevel, out ulong runId)
     {
         var spot = new RunSpot(r.ReadBool(), r.ReadInt32(), r.ReadByte(), r.ReadByte(), r.ReadInt16(), r.ReadByte());
         inScene = r.ReadBool();
         darkMirrorLevel = r.ReadByte();
+        runId = r.Remaining >= 8 ? r.ReadUInt64() : 0;
         return spot;
     }
 

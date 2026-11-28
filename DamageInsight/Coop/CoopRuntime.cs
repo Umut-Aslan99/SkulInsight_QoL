@@ -51,6 +51,9 @@ internal sealed class CoopRuntime : MonoBehaviour
     private CoopTimeEffects _timeEffects;
     private CoopHostRules _hostRules;
     private CoopPlayerNotes _playerNotes;
+    private CoopSocial _social;
+    private bool _endedActive; // the session that just ended had been active (S5: a match that never started)
+    private CoopRunJournal _runJournal;
     private CoopDamageBoard _damageBoard;
     private HostWorld _hostWorld;
     private ConnectionBox _connection;
@@ -113,11 +116,16 @@ internal sealed class CoopRuntime : MonoBehaviour
         if (plan.Starts)
         {
             host.AddComponent<CoopRuntime>().Init(plan, launch);
+            host.AddComponent<UI.CoopChat>(); // the chat and the stickers work between test copies too (bots, window test)
+            host.AddComponent<UI.StickerWheel>();
+            host.AddComponent<UI.QueueStrip>();
             if (launch.WindowTest)
             {
                 host.AddComponent<UI.CoopWindow>();
                 host.AddComponent<Testing.CoopWindowTest>();
             }
+            if (launch.CodexTest)
+                host.AddComponent<Testing.CoopCodexTest>();
             if (launch.MatchServer != null)
                 host.AddComponent<UI.MatchFoundBox>(); // the matchmaking test: the box shows (the bot accepts)
             return;
@@ -139,6 +147,9 @@ internal sealed class CoopRuntime : MonoBehaviour
         }
         host.AddComponent<CoopRuntime>().InitSteam();
         host.AddComponent<UI.CoopWindow>();
+        host.AddComponent<UI.CoopChat>();
+        host.AddComponent<UI.StickerWheel>();
+        host.AddComponent<UI.QueueStrip>();
         host.AddComponent<UI.MatchFoundBox>();
     }
 
@@ -155,6 +166,7 @@ internal sealed class CoopRuntime : MonoBehaviour
             PlayerId = unchecked((ulong)DateTime.UtcNow.Ticks * 8 + (ulong)(launch.Instance & 7)),
             ModVersion = MyPluginInfo.PLUGIN_VERSION,
             ModListHash = Protocol.HashModList(ModList()),
+            RunSeed = RunSeedNow,
         };
         if (launch.MatchServer != null)
         {
@@ -212,6 +224,21 @@ internal sealed class CoopRuntime : MonoBehaviour
 
     /// <summary>The running session, or null.</summary>
     internal CoopSession Session => _session;
+    /// <summary>A client lost its host and tries to join again (a run log waits instead of ending: COOP_LOG 74 A2).</summary>
+    internal bool Reconnecting => _drops.Reconnecting;
+    /// <summary>The host keeps a dropped teammate's slot for the rejoin window (its run log waits too).</summary>
+    internal bool WaitingForRejoin
+    {
+        get
+        {
+            if (_session == null || !_session.IsHost)
+                return false;
+            for (int slot = 1; slot < Rules.PartyState.MaxPlayers; slot++)
+                if (_drops.IsDropped(slot))
+                    return true;
+            return false;
+        }
+    }
 
     /// <summary>Matchmaking (null in launch-option sessions other than the matchmaking test).</summary>
     internal Match.CoopMatchmaking Matchmaking => _matchmaking;
@@ -252,10 +279,15 @@ internal sealed class CoopRuntime : MonoBehaviour
         if (!InCastle)
             return "co-op starts in the castle only";
         string why;
+        // set before the session opens: its parts read it (CoopSocial: no Steam "recent players" for strangers, S1)
+        _matchSession = true;
         if (match.YouHost)
         {
             if (partners.Count == 0)
+            {
+                _matchSession = false;
                 return "the server sent no partner";
+            }
             _matchAdmit = partners;
             _matchAdmitBySteam = true;
             why = StartHost(SteamTransport.Host(0, Math.Max(1, match.Size - 1)), Math.Max(2, match.Size));
@@ -263,7 +295,10 @@ internal sealed class CoopRuntime : MonoBehaviour
         else
         {
             if (!ulong.TryParse(match.HostSteamId, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out ulong host) || host == 0)
+            {
+                _matchSession = false;
                 return "the server sent no host";
+            }
             _matchAdmit = null;
             ApplyLobbySettings();
             _steamHost = host; // to join again after a broken line (package DC's Retry)
@@ -271,9 +306,10 @@ internal sealed class CoopRuntime : MonoBehaviour
             why = StartJoin(transport, transport.HostPeer);
         }
         if (why != null)
+        {
             _matchAdmit = null;
-        else
-            _matchSession = true;
+            _matchSession = false;
+        }
         return why;
     }
 
@@ -292,6 +328,16 @@ internal sealed class CoopRuntime : MonoBehaviour
             var type = Singleton<Service>.Instance?.levelManager?.currentChapter?.type;
             return type == Chapter.Type.Castle || type == Chapter.Type.HardmodeCastle;
         }
+    }
+
+    /// <summary>This game's run for the session's Hello / rejoin check: the run's seed, null in a castle or on the
+    /// title screen (SPECS_0.17.4 J).</summary>
+    internal static int? RunSeedNow()
+    {
+        var chapter = Singleton<Service>.Instance?.levelManager?.currentChapter;
+        if (chapter == null || InCastle)
+            return null;
+        return Data.GameData.Save.instance.randomSeed;
     }
 
     /// <summary>The lobby's settings and the rich presence text (in this player's language) before it acts.</summary>
@@ -364,6 +410,7 @@ internal sealed class CoopRuntime : MonoBehaviour
             PlayerId = _lobby?.OwnId is { } id && id != 0 ? id : transport.Self.Value,
             ModVersion = MyPluginInfo.PLUGIN_VERSION,
             ModListHash = Protocol.HashModList(ModList()),
+            RunSeed = RunSeedNow,
             MaxPlayers = Math.Max(2, Math.Min(Protocol.MaxPlayers, maxPlayers)),
         };
         try
@@ -554,6 +601,11 @@ internal sealed class CoopRuntime : MonoBehaviour
         _hostRules = new CoopHostRules(_session);
         _playerNotes?.Dispose();
         _playerNotes = new CoopPlayerNotes(_session, _hostRules);
+        _social?.Dispose();
+        _social = new CoopSocial(_session, _matchSession, transport is SteamTransport,
+            _matchSession ? _matchmaking?.Client.Match?.Id : null);
+        _runJournal?.Dispose();
+        _runJournal = new CoopRunJournal(_session);
         _damageBoard?.Dispose();
         _damageBoard = new CoopDamageBoard(_session);
         _hostWorld?.Dispose();
@@ -623,13 +675,20 @@ internal sealed class CoopRuntime : MonoBehaviour
             LogRelay("session lost");
         var ended = _session;
         bool wasActive = _wasActive;
+        _endedActive = wasActive;
         _wasActive = false;
-        TearDown();
+        // a client's broken line: a downed player stays down through it (the rejoin keeps it; A8, #10 #11)
+        CoopRevive.KeepDownThroughDrop = ended != null && !ended.IsHost && !_quitting && !_goingSolo &&
+                                         why is LeaveReason.Timeout or LeaveReason.ConnectionLost;
+        try { TearDown(); }
+        finally { CoopRevive.KeepDownThroughDrop = false; }
         if (ended != null && !ended.IsHost && !_quitting && !_goingSolo)
         {
             // Package DC: a client that lost its host tries again (the parts are gone, the room's puppets wait as
             // they are); the host ending the session, or this game leaving, means playing on alone at once.
             _drops.HostLost(ended.PlayerAt(0)?.Name ?? "", why, wasActive, Now);
+            if (!_drops.Reconnecting)
+                CoopRevive.EndPendingDown("no rejoin after the broken line");
             if (_drops.Reconnecting || _drops.IsSolo)
             {
                 _closeEnded = true; // the transport closes next frame (this runs inside its Poll)
@@ -637,6 +696,7 @@ internal sealed class CoopRuntime : MonoBehaviour
                 return; // TickDrops: the next try, or playing on alone
             }
         }
+        CoopRevive.EndPendingDown("the session ended");
         if (_goingSolo)
         {
             _closeEnded = true;
@@ -669,6 +729,8 @@ internal sealed class CoopRuntime : MonoBehaviour
             _matchAdmit = null;
             LastMatchEnd = (why, session?.Rejection ?? RejectReason.None, session?.HostModVersion ?? "");
             CoopTrace.Write("match-session-ended", what: why.ToString());
+            if (!_endedActive && why != LeaveReason.LocalLeave)
+                _matchmaking?.FellThrough("the game ended before it started: " + why); // S5: search again by itself
             // A match that ended before its session came up (refused, no answer): the server forgets the ticket now
             // and the player can search again at once, not after the 30 s "no session came up" wait (MM.md Left 3).
             _matchmaking?.Client.Finish();
@@ -695,6 +757,10 @@ internal sealed class CoopRuntime : MonoBehaviour
         _timeEffects = null;
         _playerNotes?.Dispose();
         _playerNotes = null;
+        _social?.Dispose();
+        _social = null;
+        _runJournal?.Dispose();
+        _runJournal = null;
         _hostRules?.Dispose();
         _hostRules = null;
         _damageBoard?.Dispose();
@@ -832,6 +898,7 @@ internal sealed class CoopRuntime : MonoBehaviour
             finally { _goingSolo = false; }
         }
         TearDown();
+        CoopRevive.EndPendingDown("playing on alone");
         int released = 0;
         try { released = EnemySync.ReleasePuppets(Singleton<Service>.Instance?.levelManager?.player); }
         catch (Exception e) { Fail("playing on alone", e); }
@@ -919,6 +986,8 @@ internal sealed class CoopRuntime : MonoBehaviour
             catch (Exception e) { Fail("the damage board", e); }
             try { _playerNotes?.Tick(now); }
             catch (Exception e) { Fail("the players' notes", e); }
+            try { _runJournal?.Tick(now); }
+            catch (Exception e) { Fail("the co-op run history", e); }
             try { _scenes?.Tick(); }
             catch (Exception e) { Fail("the scenes", e); }
             try { _revive?.Tick(now); }
@@ -1262,6 +1331,9 @@ internal sealed class CoopRuntime : MonoBehaviour
 
     /// <summary>A teammate's copy when it is shown here, or null.</summary>
     internal Characters.Character CopyOf(int slot) => AvatarOf(slot);
+
+    /// <summary>A slot's character on this screen: this game's own player or a teammate's copy (stickers, S3).</summary>
+    internal Characters.Character CharacterOf(int slot) => PlayerOf(slot);
 
     /// <summary>Every teammate copy shown here: slot, the copy, the moment of ITS OWNER's clock it is drawn at.</summary>
     internal void ForProbe(Action<int, Characters.Character, double> each)

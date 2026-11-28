@@ -36,6 +36,42 @@ public sealed class BalanceSettings
 
     private readonly float[,] _table = (float[,])Defaults.Clone();
 
+    /// <summary>The balance mode this run plays (BalanceModes; never "random": the drawn one), the host's.</summary>
+    public string Mode { get; set; } = BalanceModes.Flat;
+    /// <summary>The host chose "random": the players don't see the mode until the run's survey.</summary>
+    public bool Blind { get; set; }
+
+    /// <summary>The multiplier with this run's balance mode for the chapter (1-6; 0: not in a run chapter) of a run
+    /// with <paramref name="chapters"/> chapters. Never below x1 (co-op is never easier than alone), never above the
+    /// table's cap.</summary>
+    public float Get(int players, EnemyCategory category, int chapter, int chapters = BalanceModes.Chapters)
+    {
+        if (players <= 1)
+            return 1f;
+        float value = Get(players, category) * BalanceModes.Find(Mode).Factor(chapter, category, chapters);
+        return Math.Max(1f, Math.Min(MaxMultiplier, value));
+    }
+
+    /// <summary>
+    /// Umut 2026-11-28: the slider is the enemy health of the whole group, every enemy alike ("x4.5 already resembles 4
+    /// players"): every party size and every kind gets this one value (before, the slider set the two-player value of a
+    /// table that added more per player and for elites / bosses: x4.5 became x9.56 for four players' bosses).
+    /// </summary>
+    public void SetUniform(float value)
+    {
+        float v = CoopRulesSettings.Range(value, MinTwoPlayers, MaxTwoPlayers, DefaultTwoPlayers);
+        for (int r = 0; r < 3; r++)
+            for (int c = 0; c < 3; c++)
+                _table[r, c] = v;
+    }
+
+    /// <summary>The value while the host hasn't moved the slider (Coop/EnemyHealthAuto): one x per player (2, 3, 4).</summary>
+    public static float AutoValue(int players) =>
+        Math.Max(MinTwoPlayers, Math.Min(MaxTwoPlayers, players < 2 ? DefaultTwoPlayers : players));
+
+    /// <summary>The group's value (the table's first cell; all are the same since <see cref="SetUniform"/>).</summary>
+    public float Value => _table[0, 0];
+
     /// <summary>The slider's range and default (Coop/EnemyHealth, Umut 2026-11-21: "1.6x for 2 players felt too weak
     /// ... a slider that goes from 1.5x - 3x or so, put it at 2x as default"; 2026-11-23: "Slider min should be 1.5,
     /// slider max 4.5. Default is x2": skilled players each deal a whole player's damage). The 0.17.0 numbers are kept

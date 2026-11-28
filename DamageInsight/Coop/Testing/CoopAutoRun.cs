@@ -327,9 +327,13 @@ internal sealed class CoopAutoRun
         pick.InteractWith(player);
     }
 
+    /// <summary>A copy's route is over (CoopCodexTest starts its pictures then).</summary>
+    public static bool Finished { get; private set; }
+
     private void Done(string why)
     {
         _done = true;
+        Finished = true;
         Plugin.Log.LogInfo("[CoopTest] autorun: done (" + why + ")");
         CoopTrace.Write("autorun-done", CoopWorld.CurrentRoom(), what: why);
     }

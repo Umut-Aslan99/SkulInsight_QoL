@@ -163,6 +163,31 @@ public class CoopRunHistoryTests
     }
 
     [Fact]
+    public void The_balance_mode_is_shared_and_the_survey_answer_stays_each_players_own()
+    {
+        var (_, host) = Game(0, 2);
+        host.Balance = "steep";
+        host.Blind = true;
+        host.Rating = 7;
+        host.Favourite = "rising";
+        var back = CoopRunRecord.FromJson(host.ToJson());
+        Assert.Equal("steep", back.Balance);
+        Assert.True(back.Blind);
+        Assert.Equal(7, back.Rating);
+        Assert.Equal("rising", back.Favourite);
+
+        var (_, client) = Game(1, 2); // an older file / a client whose rules hadn't come in: no mode, no answer
+        Assert.Equal("", client.Balance);
+        Assert.Equal(-1, client.Rating);
+        Assert.Equal(-1, CoopRunRecord.FromJson("{\"id\":\"x\",\"players\":[]}").Rating);
+        client.Merge(host);
+        Assert.Equal("steep", client.Balance);
+        Assert.True(client.Blind);
+        Assert.Equal(-1, client.Rating); // the host's answer is the host's
+        Assert.Equal("", client.Favourite);
+    }
+
+    [Fact]
     public void Merging_is_idempotent_and_the_order_does_not_matter()
     {
         var games = Enumerable.Range(0, 3).Select(s => Game(s, 3)).ToList();
@@ -455,4 +480,39 @@ public class CoopRunHistoryTests
     }
 
     private static RunRecord WithCoop(RunRecord run) => RunRecord.FromJson(run.ToJson());
+
+    [Fact]
+    public void A_part_goes_over_the_line_deflated_and_merges_on_the_other_game()
+    {
+        // SPECS_0.17.4 K: each game sends its own part (MessageType.CoopRunPart) at room changes and at the end
+        var host = new CoopRunRecord { Id = "run-00000000000000ab", Self = 0 };
+        host.AddPlayer(0, "1", "Host", 0, true);
+        host.AddPlayer(1, "2", "Ann", 1, false);
+        var hostRun = PartRun(0, 1200, 30);
+        host.Attach(hostRun);
+        var clientRun = PartRun(1, 800, 12);
+        var client = new CoopRunRecord { Id = host.Id, Self = 1 };
+        client.AddPlayer(0, "1", "Host", 0, true);
+        client.AddPlayer(1, "2", "Ann", 1, false);
+        client.Attach(clientRun);
+        client.Part(1).RoomOf(3).Dealt = 250;
+
+        var w = new DamageInsight.Coop.Net.NetWriter(64);
+        string json = client.OwnPart(clientRun).ToJson();
+        DamageInsight.Coop.CoopRunMessages.Write(w, client.Id, json);
+        Assert.True(w.Length < System.Text.Encoding.UTF8.GetByteCount(json)); // deflated
+        Assert.True(DamageInsight.Coop.CoopRunMessages.Read(new DamageInsight.Coop.Net.NetReader(w.ToSegment()), out string id, out string back));
+        Assert.Equal(host.Id, id);
+        Assert.Equal(json, back);
+        Assert.True(host.MergePart(CoopPart.FromJson(back)));
+        Assert.Equal(250, host.Part(1).RoomOf(3).Dealt);
+        Assert.Equal(clientRun.Number(RunNumbers.Kills), host.Part(1).Run.Number(RunNumbers.Kills));
+        Assert.False(host.MergePart(CoopPart.FromJson(back))); // the same version again: nothing new
+
+        var broken = new DamageInsight.Coop.Net.NetWriter(16);
+        broken.WriteByte(1);
+        broken.WriteString("run-x");
+        broken.WriteInt32(1 << 30);
+        Assert.False(DamageInsight.Coop.CoopRunMessages.Read(new DamageInsight.Coop.Net.NetReader(broken.ToSegment()), out _, out _));
+    }
 }

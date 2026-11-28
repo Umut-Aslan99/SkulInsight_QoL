@@ -82,6 +82,8 @@ internal sealed partial class EnemySync
         if (slot != _session.LocalSlot)
         {
             _ownHits.Remove(id);
+            if (byPlayer)
+                TeamKill(enemy, id);
             return;
         }
         // This player's own kill: the game's on-kill effects, as after a killing hit of its own.
@@ -117,6 +119,33 @@ internal sealed partial class EnemySync
         {
             // one skull's or item's on-kill effect failing must not stop the others' deaths from arriving
             Plugin.Log.LogError("[Coop] an on-kill effect failed for " + CoopTrace.NameOf(enemy) + ": " + e);
+        }
+    }
+
+    /// <summary>
+    /// A teammate killed a boss or an adventurer: the kill counts for this player's on-kill effects too (Tythos
+    /// 2026-11-25: "stackable items that require kills don't share kill counts between players; objectives like
+    /// 'defeat 3 bosses' cannot be completed by everyone"; COOP_LOG 74 T1). [DECISION] Bosses and adventurers only:
+    /// a team kill of the room's big fight. Normal enemies stay with the killer (otherwise every on-kill heal and
+    /// proc would fire for everyone on every kill).
+    /// </summary>
+    private void TeamKill(Character enemy, ushort id)
+    {
+        if (enemy == null || enemy.type is not (Character.Type.Boss or Character.Type.Adventurer))
+            return;
+        var me = _playerOf(_session.LocalSlot);
+        var target = enemy.GetComponentInChildren<Target>(true);
+        if (me == null || target == null || enemy.collider == null)
+            return;
+        var hit = Damage.CreateKillDamage(me, enemy);
+        CoopTrace.Write("kill-shared", _room, id, CoopTrace.NameOf(enemy), enemy.type.ToString(), slot: _session.LocalSlot);
+        try
+        {
+            me.onKilled?.Invoke(target, ref hit);
+        }
+        catch (Exception e)
+        {
+            Plugin.Log.LogError("[Coop] an on-kill effect failed for the shared kill of " + CoopTrace.NameOf(enemy) + ": " + e);
         }
     }
 

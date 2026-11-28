@@ -31,7 +31,7 @@ public sealed class RunLookup
 public static class RunPages
 {
     /// <summary>The run page's tabs; Points only on a daily board's run (its points part by part, DailyPages.PointsPage).</summary>
-    public enum Tab { Overview, Damage, Timeline, Points }
+    public enum Tab { Overview, Damage, Timeline, Party, Points }
 
     public const string WinColor = "#2F6E9E", DeathColor = "#9C3B2A", DimColor = "#8A7058", LiveColor = "#4F7A2A";
 
@@ -250,6 +250,7 @@ public static class RunPages
     {
         Tab.Damage => DamagePage(r, look),
         Tab.Timeline => TimelinePage(r, look),
+        Tab.Party when r.Coop != null => CoopRunPages.Party(r, look),
         _ => Overview(r, look),
     };
 

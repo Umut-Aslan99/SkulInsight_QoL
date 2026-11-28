@@ -92,6 +92,70 @@ internal sealed class CoopMatchmaking
         });
     }
 
+    // ---------------------------------------------------------------- hearts (SPECS_0.18.0 S2)
+
+    private readonly Dictionary<ulong, int> _hearts = new();
+    private readonly HashSet<ulong> _heartsAsked = new();
+
+    /// <summary>A player's public heart count as last heard (GET /api/coop/hearts), or -1 (not known yet).</summary>
+    public int HeartsOf(ulong steamId) => _hearts.TryGetValue(steamId, out int n) ? n : -1;
+
+    /// <summary>Asks the server for these players' heart counts (each once per game start; a heart given updates it).</summary>
+    public void WantHearts(IEnumerable<ulong> steamIds)
+    {
+        var ids = steamIds.Where(id => id != 0 && _heartsAsked.Add(id)).Take(4).ToList();
+        if (ids.Count == 0 || string.IsNullOrEmpty(Server))
+            return;
+        string list = string.Join(",", ids.Select(id => id.ToString(CultureInfo.InvariantCulture)));
+        _http.Send("GET", MatchClient.Api + "/hearts?ids=" + list, null, MatchClient.CallTimeout, (code, body) =>
+        {
+            if (code != 200 || body == null)
+            {
+                foreach (var id in ids)
+                    _heartsAsked.Remove(id); // asked again next time
+                return;
+            }
+            Describe.Node node;
+            try { node = Describe.GearDoc.ParseNode(body); }
+            catch (Exception) { return; }
+            foreach (var id in ids)
+            {
+                double n = node.Num(id.ToString(CultureInfo.InvariantCulture), double.NaN);
+                if (!double.IsNaN(n))
+                    _hearts[id] = (int)n;
+            }
+            Plugin.Log.LogInfo("[Coop] hearts: counts of " + ids.Count + " player(s) heard");
+        });
+    }
+
+    /// <summary>Gives a heart on the server (POST /api/coop/heart): the match id the server made, giver and receiver.
+    /// The server checks that both played that match and takes one per match and pair.</summary>
+    public void GiveHeart(string matchId, ulong giver, ulong to)
+    {
+        if (string.IsNullOrEmpty(matchId) || giver == 0 || to == 0 || string.IsNullOrEmpty(Server))
+        {
+            Plugin.Log.LogInfo("[Coop] hearts: not sent (no match id or no server)");
+            return;
+        }
+        string body = "{\"match\":\"" + matchId.Replace("\"", "") + "\",\"giver\":\"" + giver.ToString(CultureInfo.InvariantCulture) +
+                      "\",\"to\":\"" + to.ToString(CultureInfo.InvariantCulture) + "\"}";
+        _http.Send("POST", MatchClient.Api + "/heart", body, MatchClient.CallTimeout, (code, answer) =>
+        {
+            Describe.Node node = default;
+            try { node = Describe.GearDoc.ParseNode(answer ?? "null"); }
+            catch (Exception) { }
+            if (code == 200)
+            {
+                double n = node.Num("hearts", double.NaN);
+                if (!double.IsNaN(n))
+                    _hearts[to] = (int)n;
+            }
+            string error = code == 200 ? "" : " (" + (node.Str("error") ?? "") + ")";
+            Plugin.Log.LogInfo("[Coop] hearts: server answered " + code + error);
+            CoopTrace.Write("heart-server", what: code.ToString(CultureInfo.InvariantCulture) + error);
+        });
+    }
+
     /// <summary>The trace started (the session is up): the match events from before it.</summary>
     public void FlushTrace()
     {
@@ -124,12 +188,107 @@ internal sealed class CoopMatchmaking
         return null;
     }
 
-    public void Cancel() => Client.Cancel();
+    public void Cancel()
+    {
+        _requeue = null; // the player stopped: no search by itself
+        Client.Cancel();
+    }
+
+    // ---------------------------------------------------------------- search again by itself (S5)
+
+    public const double RequeueSeconds = 3;
+    public const int MaxRequeues = 5;
+    private string _requeue;
+    private double _requeueAt;
+    private int _requeues;
+
+    /// <summary>A search is about to start again by itself (the strip says so), or null.</summary>
+    public string RequeueReason => _requeue;
+
+    /// <summary>The match fell through before a game came up (no connection, the partner's game refused or never
+    /// answered): search again by itself (Coop/AutoRequeue). Never after a played game, a cancel or a decline.</summary>
+    public void FellThrough(string why)
+    {
+        CountFailure();
+        if (Test || Plugin.CoopAutoRequeue?.Value == false || _requeues >= MaxRequeues)
+            return;
+        _requeue = why;
+        _requeueAt = Time.realtimeSinceStartupAsDouble + RequeueSeconds;
+    }
+
+    private void TickRequeue()
+    {
+        if (Client.State == MatchState.Failed && Client.Problem is MatchProblem.Lost or MatchProblem.Expired && _requeue == null && !_failedSeen)
+        {
+            _failedSeen = true;
+            FellThrough("the search ended (" + Client.Problem + ")");
+        }
+        if (Client.State != MatchState.Failed)
+            _failedSeen = false;
+        if (_requeue == null || Time.realtimeSinceStartupAsDouble < _requeueAt)
+            return;
+        if (Client.Searching || Client.State == MatchState.Confirmed || _runtime.Session is { State: not SessionState.Ended })
+        {
+            _requeue = null; // already searching or playing
+            return;
+        }
+        if (!CoopRuntime.InCastle || !Client.CanStart)
+            return; // waits for the castle (or the cooldown)
+        string why = _requeue;
+        _requeue = null;
+        _requeues++;
+        string problem = Start();
+        Plugin.Log.LogInfo("[Coop] matchmaking: searching again by itself (" + why + ", " + _requeues + " of " + MaxRequeues + ")" +
+                           (problem != null ? ": not started: " + problem : ""));
+        CoopTrace.Write("match-requeue", what: why);
+    }
+
+    private bool _failedSeen;
+
+    // A partner whose matches fell through twice in a row (no connection: the server can't see that) is sent with the
+    // block list for 10 minutes, so the server pairs someone else first (S5).
+    public const double AvoidSeconds = 600;
+    private readonly Dictionary<string, (int fails, double until)> _avoid = new();
+
+    private IEnumerable<string> PartnerKeys() => Client.Match?.Partners
+        .Select(p => ulong.TryParse(p.SteamId, NumberStyles.None, CultureInfo.InvariantCulture, out ulong id) ? Social.SocialRules.PlayerKey(id) : "")
+        .Where(k => k.Length > 0) ?? Enumerable.Empty<string>();
+
+    private void CountFailure()
+    {
+        double now = Time.realtimeSinceStartupAsDouble;
+        foreach (string key in PartnerKeys())
+        {
+            int fails = (_avoid.TryGetValue(key, out var old) ? old.fails : 0) + 1;
+            _avoid[key] = (fails, fails >= 2 ? now + AvoidSeconds : 0);
+            if (fails >= 2)
+                Plugin.Log.LogInfo("[Coop] matchmaking: a partner's matches fell through twice: others first for 10 min");
+        }
+    }
+
+    /// <summary>The keys the ticket names as blocked: the block list and the partners avoided for now.</summary>
+    private List<string> BlockedKeys()
+    {
+        double now = Time.realtimeSinceStartupAsDouble;
+        var keys = BlockList.Keys.ToList();
+        foreach (var pair in _avoid)
+            if (pair.Value.until > now && !keys.Contains(pair.Key))
+                keys.Add(pair.Key);
+        return keys;
+    }
+
+    /// <summary>The player pressed Search: the count of searches by itself starts over.</summary>
+    public void PlayerStarted()
+    {
+        _requeues = 0;
+        _requeue = null;
+    }
 
     /// <summary>Every frame (CoopRuntime.Update).</summary>
     public void Tick()
     {
         Client.Tick();
+        TickRequeue();
         // The test: queue once the copy is in the castle and its save is its own.
         if (Test && !_testQueued && CoopRuntime.InCastle && SaveIsolation.IsSafe && Client.State == MatchState.Idle)
         {
@@ -151,7 +310,14 @@ internal sealed class CoopMatchmaking
     }
 
     /// <summary>The session is up (a client in, or this client let in): the server is told "done".</summary>
-    public void OnSessionUp() => Client.Finish();
+    public void OnSessionUp()
+    {
+        _requeues = 0; // a game came up: the next fall-through may search again by itself
+        _requeue = null;
+        foreach (string key in PartnerKeys().ToList())
+            _avoid.Remove(key); // they played: the streak is over
+        Client.Finish();
+    }
 
     private MatchTicket MakeTicket(out string problem)
     {
@@ -183,7 +349,7 @@ internal sealed class CoopMatchmaking
         string player = Daily.DailyService.State?.PlayerId ?? "";
         if (Test)
             player = "coop-test-copy-" + _launch.Instance; // the copies' daily ids may be the same file
-        return new MatchTicket
+        var ticket = new MatchTicket
         {
             Player = player,
             SteamId = steamId,
@@ -206,6 +372,10 @@ internal sealed class CoopMatchmaking
             CanHost = Test ? _launch.Role != CoopRole.Join : Plugin.CoopCanHost?.Value != false,
             PingLocation = Test ? "" : SteamPing.LocalLocation(),
         };
+        ticket.Blocked.AddRange(BlockedKeys());
+        if (ticket.Blocked.Count > 0)
+            Plugin.Log.LogInfo("[Coop] matchmaking: " + ticket.Blocked.Count + " blocked player(s) sent with the ticket");
+        return ticket;
     }
 
     /// <summary>The fake Steam id of a test copy: 76561190000000000 + its instance (never a real account: those start at
@@ -237,5 +407,6 @@ internal sealed class CoopMatchmaking
         ConnectProblem = why;
         Plugin.Log.LogWarning("[Coop] matchmaking: the match did not connect: " + why);
         Client.Finish(); // the server forgets it; the player can search again
+        FellThrough("no connection");
     }
 }

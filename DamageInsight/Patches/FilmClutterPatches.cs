@@ -30,7 +30,11 @@ public static class FilmClutterPatches
             try
             {
                 _owner ??= AccessTools.Field(__instance.GetType(), "<>4__this");
-                owner = (_owner?.GetValue(__instance) as Characters.Operations.OperationInfos)?.owner;
+                var infos = _owner?.GetValue(__instance) as Characters.Operations.OperationInfos;
+                owner = infos?.owner;
+                // a teammate's summoned operation runner (the Genie's dash clones): its own sprites fade too (A11)
+                if (owner != null && Coop.CoopCopies.Count > 0 && Coop.CoopCopies.BelongsToCopy(owner))
+                    UI.ClearView.TeammateRunner(infos.GetComponentInParent<Characters.OperationRunner>());
             }
             catch (Exception)
             {
