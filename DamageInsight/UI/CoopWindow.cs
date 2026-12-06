@@ -62,7 +62,7 @@ public sealed class CoopWindow : MonoBehaviour
     private RectTransform _window;
     private TextMeshProUGUI _state, _hint, _playersTitle, _empty, _message;
     private Image _stateDot;
-    private UiKit.Chip _host, _invite, _leave;
+    private UiKit.Chip _host, _invite, _leave, _rejoin;
     // Find a partner (matchmaking, package MM).
     private TextMeshProUGUI _matchStatus, _matchLive, _matchInfo;
     private UiKit.Chip _matchMode, _matchPing, _matchGo;
@@ -287,9 +287,13 @@ public sealed class CoopWindow : MonoBehaviour
 
         // Bottom: Host, Invite, Leave on the left; a message; Close on the right.
         float y = Height - 76 + 8, x = 20;
+        float rejoinX = x;
         _host = BottomChip(Loc.T("Host a game"), ref x, y, OnHost, Green);
         _invite = BottomChip(Loc.T("Invite a friend"), ref x, y, OnInvite, Blue);
         _leave = BottomChip(Loc.T("Leave"), ref x, y, OnLeave, Red);
+        // U3: "Rejoin the run" in the place of Host and Invite (hosting needs the castle, a rejoin the run)
+        _rejoin = BottomChip(Loc.T("Rejoin the run"), ref rejoinX, y, OnRejoin, Green);
+        _rejoin.Background.gameObject.SetActive(false);
         string closeLabel = Loc.T("Close");
         float closeWidth = UiKit.ChipWidth(closeLabel) + 30;
         var bottomClose = new UiKit.Chip(_window, closeLabel, Width - 20 - closeWidth, y, closeWidth, Close);
@@ -666,9 +670,10 @@ public sealed class CoopWindow : MonoBehaviour
     private void OnLeave()
     {
         var runtime = CoopRuntime.Instance;
-        if (runtime != null && runtime.InMatchSession)
+        if (runtime != null && (runtime.InMatchSession || runtime.InRejoinSession))
         {
             runtime.LeaveMatch(); // a matchmaking session has no lobby
+            runtime.LeaveRejoin(); // nor has a rejoin
             _nextDraw = 0f;
             return;
         }
@@ -676,6 +681,20 @@ public sealed class CoopWindow : MonoBehaviour
         if (lobby == null || !lobby.CanLeave)
             return;
         lobby.Leave();
+        _nextDraw = 0f;
+    }
+
+    /// <summary>U3: back into the remembered run (this game continued it after a crash).</summary>
+    private void OnRejoin()
+    {
+        var runtime = CoopRuntime.Instance;
+        if (runtime == null)
+            return;
+        string why = runtime.RejoinRun();
+        if (why != null && why != CoopConflicts.Blocker)
+            Say(Loc.F("Co-op could not start: {0}", why));
+        else if (why != null)
+            Say(why);
         _nextDraw = 0f;
     }
 
@@ -907,16 +926,24 @@ public sealed class CoopWindow : MonoBehaviour
             StateText(lobby, session, castle, out string state, out string hint, out Color color);
             if (lobby.State is LobbyState.Idle or LobbyState.Failed)
                 MatchSessionText(runtime, session, ref state, ref hint, ref color);
+
+            bool matchSession = runtime.InMatchSession;
+            bool searching = runtime.Matchmaking?.Client.Searching == true;
+            bool rejoinSession = runtime.InRejoinSession;
+            var offer = rejoinSession || matchSession || searching ? null : runtime.RejoinOffer;
+            if (lobby.State is LobbyState.Idle or LobbyState.Failed)
+                RejoinText(runtime, session, offer, ref state, ref hint, ref color);
             _state.text = state;
             _state.color = color == Red ? Red : Ink;
             _stateDot.color = color;
             _hint.text = hint;
-
-            bool matchSession = runtime.InMatchSession;
-            bool searching = runtime.Matchmaking?.Client.Searching == true;
-            _host.SetOn(lobby.CanHost && lobby.SteamReady && castle && !matchSession && !searching);
+            _rejoin.Background.gameObject.SetActive(offer != null);
+            _host.Background.gameObject.SetActive(offer == null);
+            _invite.Background.gameObject.SetActive(offer == null);
+            _rejoin.SetOn(offer != null);
+            _host.SetOn(lobby.CanHost && lobby.SteamReady && castle && !matchSession && !searching && !rejoinSession);
             _invite.SetOn(lobby.CanInvite);
-            _leave.SetOn(lobby.CanLeave || matchSession);
+            _leave.SetOn(lobby.CanLeave || matchSession || rejoinSession);
             DrawMatch(runtime);
         }
         else
@@ -1310,6 +1337,57 @@ public sealed class CoopWindow : MonoBehaviour
             color = end.why == LeaveReason.LocalLeave ? Dim : Red;
             if (end.why == LeaveReason.LocalLeave)
                 state = Loc.T("Not in a co-op game.");
+        }
+    }
+
+    /// <summary>U3: a rejoin's state line (connecting, playing, why it ended) and the offer's hint.</summary>
+    private static void RejoinText(CoopRuntime runtime, CoopSession session, RunRejoin.Place offer, ref string state, ref string hint, ref Color color)
+    {
+        string host = session?.PlayerAt(0)?.Name;
+        if (string.IsNullOrEmpty(host))
+            host = offer?.HostName is { Length: > 0 } remembered ? remembered : runtime.LastRejoinHost;
+        var end = runtime.LastRejoinEnd;
+        if (runtime.InRejoinSession)
+        {
+            if (session is { State: SessionState.Active })
+            {
+                state = Loc.F("In {0}'s game.", host);
+                hint = "";
+                color = Green;
+            }
+            else
+            {
+                state = Loc.F("Rejoining {0}'s run...", host);
+                hint = Loc.T("Steam finds a route between the two games: this takes a few seconds.");
+                color = Amber;
+            }
+        }
+        else if (offer != null)
+        {
+            hint = Loc.F("{0}'s run is still going: Rejoin the run takes you back into it.", host);
+            if (end is { } failed && failed.why != LeaveReason.LocalLeave)
+            {
+                state = LeaveText(failed.why, failed.rejection, failed.hostVersion); // the last try (a new one may work)
+                color = Red;
+            }
+        }
+        else if (end is { } over && runtime.Lobby?.State == LobbyState.Idle && !runtime.InMatchSession)
+        {
+            if (runtime.RejoinRunWasOver)
+            {
+                state = Loc.F("{0}'s run is over: your game plays on alone.", host);
+                color = Amber;
+            }
+            else if (over.rejection == RejectReason.NotAccepting)
+            {
+                state = Loc.F("{0} did not take you back: their run is over or yours is another one.", host);
+                color = Red;
+            }
+            else if (over.why != LeaveReason.LocalLeave)
+            {
+                state = LeaveText(over.why, over.rejection, over.hostVersion);
+                color = Red;
+            }
         }
     }
 

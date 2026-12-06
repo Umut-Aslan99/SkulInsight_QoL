@@ -50,6 +50,86 @@ public sealed class RunLogs : MonoBehaviour
         public string HostName = "", Trace;
         public long TraceFrom;
         public float Started;
+        // a run the previous game never finished (froze, crashed, killed): its Unity log and session report, its length
+        public string LogPath, ReportPath;
+        public int Seconds = -1;
+    }
+
+    /// <summary>
+    /// The run in progress, on disk while it lasts (updated when its rooms or its id change, deleted at its end). Still
+    /// there at the next start: the game ended inside the run, and that run goes out with end "crash", the previous
+    /// session report (its freeze / crash verdict) and Unity's Player-prev.log (LogOutput.log is new by then). Umut's
+    /// game froze 2 s after a down on 2026-12-05 and his half of the run never reached the server (COOP_LOG 79 A2).
+    /// </summary>
+    [Serializable]
+    private sealed class Unfinished
+    {
+        public int Seed, Level, Rooms, Players, Slot, Rejoins, MaxChapter, Seconds;
+        public string RunId = "", Balance = "", HostName = "", Trace = "", Report = "";
+        public bool Host, DarkMirror, Blind;
+        public long TraceFrom, FirstRoom, LastRoom;
+        public float Multiplier;
+    }
+
+    private static string UnfinishedPath => Path.Combine(ModData.Folder("CoopTrace"), "unfinished-run.json");
+    private int _savedRooms = -1;
+    private ulong _savedId;
+    private bool _checkedUnfinished;
+
+    private void SaveUnfinished()
+    {
+        if (_run == null || (_savedRooms == _run.Rooms && _savedId == _run.RunId))
+            return;
+        _savedRooms = _run.Rooms;
+        _savedId = _run.RunId;
+        var u = new Unfinished
+        {
+            Seed = _run.Seed, Level = _run.Level, Rooms = _run.Rooms, Players = _run.Players, Slot = _run.Slot,
+            Rejoins = _run.Rejoins, MaxChapter = _run.MaxChapter, Seconds = (int)(Time.realtimeSinceStartup - _run.Started),
+            RunId = _run.RunId.ToString("x16"), Balance = _run.Balance, HostName = _run.HostName, Trace = _run.Trace ?? "",
+            Report = CrashReporter.CurrentReportPath ?? "", Host = _run.Host, DarkMirror = _run.DarkMirror, Blind = _run.Blind,
+            TraceFrom = _run.TraceFrom, FirstRoom = _run.FirstRoom, LastRoom = _run.LastRoom, Multiplier = _run.Multiplier,
+        };
+        File.WriteAllText(UnfinishedPath, JsonUtility.ToJson(u));
+    }
+
+    private static void ForgetUnfinished()
+    {
+        if (File.Exists(UnfinishedPath))
+            File.Delete(UnfinishedPath);
+    }
+
+    /// <summary>Once at the start: a run the previous game never finished goes out (or waits for the answer).</summary>
+    private void CheckUnfinished()
+    {
+        _checkedUnfinished = true;
+        if (!File.Exists(UnfinishedPath))
+            return;
+        Unfinished u;
+        try
+        {
+            u = JsonUtility.FromJson<Unfinished>(File.ReadAllText(UnfinishedPath));
+        }
+        finally
+        {
+            ForgetUnfinished(); // read once: a broken file never blocks the next start
+        }
+        if (u == null || u.FirstRoom == 0)
+            return;
+        string unityLog = Application.consoleLogPath;
+        var run = new Run
+        {
+            Seed = u.Seed, Level = u.Level, Rooms = u.Rooms, Players = u.Players, Slot = u.Slot, Rejoins = u.Rejoins,
+            MaxChapter = u.MaxChapter, Seconds = u.Seconds, Balance = u.Balance ?? "", HostName = u.HostName ?? "",
+            Trace = string.IsNullOrEmpty(u.Trace) || !File.Exists(u.Trace) ? null : u.Trace, Host = u.Host,
+            DarkMirror = u.DarkMirror, Blind = u.Blind, TraceFrom = u.TraceFrom, FirstRoom = (uint)u.FirstRoom,
+            LastRoom = (uint)u.LastRoom, Multiplier = u.Multiplier,
+            RunId = ulong.TryParse(u.RunId, System.Globalization.NumberStyles.HexNumber, null, out ulong id) ? id : 0,
+            LogPath = string.IsNullOrEmpty(unityLog) ? null : Path.Combine(Path.GetDirectoryName(unityLog) ?? "", "Player-prev.log"),
+            ReportPath = string.IsNullOrEmpty(u.Report) ? null : u.Report,
+        };
+        Plugin.Log.LogInfo($"[Coop] run logs: the last game ended inside a run ({run.Rooms} rooms, key {KeyOf(run)}): sent as \"crash\"");
+        End(run, "crash");
     }
 
     /// <summary>The question is open (the cursor stays visible: CursorPatch).</summary>
@@ -101,10 +181,15 @@ public sealed class RunLogs : MonoBehaviour
         var chapter = levels?.currentChapter;
         bool castle = chapter == null || chapter.type is Level.Chapter.Type.Castle or Level.Chapter.Type.HardmodeCastle
             or Level.Chapter.Type.Tutorial or Level.Chapter.Type.Test;
+        if (!_checkedUnfinished)
+            CheckUnfinished();
         if (_run == null)
         {
             if (active && !castle && levels.player != null && !world.Busy)
+            {
                 Begin(world, chapter);
+                SaveUnfinished();
+            }
         }
         else if (!active && !castle && (CoopRuntime.Instance?.Reconnecting == true || CoopRuntime.Instance?.WaitingForRejoin == true))
         {
@@ -121,6 +206,8 @@ public sealed class RunLogs : MonoBehaviour
         {
             var run = _run;
             _run = null;
+            ForgetUnfinished();
+            _savedRooms = -1;
             End(run, !active ? "left" : "castle");
         }
         else
@@ -131,7 +218,10 @@ public sealed class RunLogs : MonoBehaviour
                 _run.Rejoins++;
                 Plugin.Log.LogInfo($"[Coop] run logs: run goes on after rejoin {_run.Rejoins}");
             }
-            if (CoopWorld.RunId != 0 && _run.Seed == Data.GameData.Save.instance.randomSeed)
+            // the shared id of the run this game plays NOW (its seed, not the one the log began with: a client that
+            // began a run with its own seed and was moved to the host's, "out of step", kept its own key for the whole
+            // run before, 10 of 0.18.0's runs on the server in two halves, COOP_LOG 79 F3)
+            if (CoopWorld.RunId != 0 && CoopWorld.RunIdSeed == Data.GameData.Save.instance.randomSeed)
                 _run.RunId = CoopWorld.RunId;
             var rules = CoopHostRules.Current;
             if (rules != null && Level.Chapter.Type.Castle != Singleton<Service>.Instance?.levelManager?.currentChapter?.type)
@@ -152,6 +242,7 @@ public sealed class RunLogs : MonoBehaviour
                 _run.LastRoom = room;
                 _run.Rooms++;
             }
+            SaveUnfinished();
         }
         if (_pending.Count > 0 && _ask == null && Plugin.CoopSendRunLogs?.Value == RunLogsChoice.Ask)
             MaybeAsk(castle && levels?.player != null);
@@ -223,14 +314,18 @@ public sealed class RunLogs : MonoBehaviour
         string key = KeyOf(run);
         string json = ReportPayload.RunJson(key, run.Host, run.Slot, MyPluginInfo.PLUGIN_VERSION, Application.version,
             run.DarkMirror ? "darkmirror" : "normal", run.DarkMirror ? run.Level : 0, run.Rooms,
-            (int)(Time.realtimeSinceStartup - run.Started), run.Players, end, run.Balance, run.Blind);
+            run.Seconds >= 0 ? run.Seconds : (int)(Time.realtimeSinceStartup - run.Started), run.Players, end, run.Balance, run.Blind);
         var parts = new List<ZipPart> { new() { Name = "run.json", Data = Encoding.UTF8.GetBytes(json) } };
         if (run.Trace != null)
             parts.Add(new ZipPart { Name = "CoopTrace/" + Path.GetFileName(run.Trace), Path = run.Trace, From = run.TraceFrom, Cuttable = true });
-        string log = Path.Combine(BepInEx.Paths.BepInExRootPath, "LogOutput.log");
+        // a run the last game never finished: its Unity log (Player-prev.log holds the mod's lines too) and its own
+        // session report; LogOutput.log and the newest report belong to this game already
+        string log = run.LogPath ?? Path.Combine(BepInEx.Paths.BepInExRootPath, "LogOutput.log");
         long logFrom = File.Exists(log) ? Math.Max(0, new FileInfo(log).Length - 6L * 1024 * 1024) : 0;
-        parts.Add(new ZipPart { Name = "BepInEx/LogOutput.log", Path = log, From = logFrom, Cuttable = true });
-        foreach (string file in ReportZip.Newest(CrashReporter.Folder, "*.txt", 1))
+        parts.Add(new ZipPart { Name = run.LogPath != null ? "Unity/Player-prev.log" : "BepInEx/LogOutput.log", Path = log, From = logFrom, Cuttable = true });
+        var reports = run.ReportPath != null && File.Exists(run.ReportPath)
+            ? new List<string> { run.ReportPath } : ReportZip.Newest(CrashReporter.Folder, "*.txt", 1);
+        foreach (string file in reports)
             parts.Add(new ZipPart { Name = "SessionReports/" + Path.GetFileName(file), Path = file, Cuttable = true });
         var report = new StringBuilder();
         report.AppendLine("SkulInsight co-op run logs, " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture));

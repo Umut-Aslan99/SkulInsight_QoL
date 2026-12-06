@@ -60,6 +60,8 @@ internal sealed class CoopRuntime : MonoBehaviour
     // This game's player as sent: its loadout (checked a few times a second) and the player whose moves are followed.
     private Loadout _sentLoadout;
     private double _nextLoadoutCheck;
+    private TeammateBuild _sentBuild;
+    private double _nextBuildCheck;
     private Characters.Character _followed;
     private bool _quitting, _saveWarned;
     // Steam co-op (the Co-op window, invites): the lobby, and whether the running session was started at runtime
@@ -91,6 +93,7 @@ internal sealed class CoopRuntime : MonoBehaviour
         public RemoteAvatar Avatar;
         public readonly TimedEvents<TeammateEvent> Events = new();
         public Loadout Loadout;
+        public TeammateBuild Build;
         /// <summary>The teammate's follower (TeammateFollowers), "" none.</summary>
         public string Follower = "";
         public float Health, MaxHealth;
@@ -318,6 +321,103 @@ internal sealed class CoopRuntime : MonoBehaviour
     {
         if (InMatchSession)
             Stop();
+    }
+
+    // ---- back into the run after a crash (COOP_LOG 80 g, Umut's U3) ----------------------------------------------
+
+    private bool _rejoinSession;
+    private double _nextRejoinMemory;
+
+    /// <summary>The running session is a rejoin from the window's "Rejoin the run" (no Steam lobby).</summary>
+    internal bool InRejoinSession => _rejoinSession && _session != null && _session.State != SessionState.Ended;
+
+    /// <summary>How the last rejoin session ended (the window says why), or null.</summary>
+    internal (LeaveReason why, RejectReason rejection, string hostVersion)? LastRejoinEnd { get; private set; }
+
+    /// <summary>The last rejoin found the host's run over (its castle or a new run): the window says so.</summary>
+    internal bool RejoinRunWasOver { get; private set; }
+
+    /// <summary>The host of the last rejoin (the window's texts).</summary>
+    internal string LastRejoinHost { get; private set; } = "";
+
+    /// <summary>From CoopWorld: the rejoined host is no longer in this run. The session ends; this game plays on.</summary>
+    internal void RejoinRunOver(string hostSpot)
+    {
+        Plugin.Log.LogInfo($"[Coop] rejoin: {LastRejoinHost}'s run is over (the host is in {hostSpot}): leaving, this game plays on alone");
+        RejoinRunWasOver = true;
+        RunRejoin.Forget("the host's run is over");
+        Stop();
+    }
+
+    /// <summary>The run the window offers to rejoin (this game plays it again, no session, Steam there), or null.</summary>
+    internal RunRejoin.Place RejoinOffer
+    {
+        get
+        {
+            if (Plugin.CoopRejoinAfterCrash?.Value == false || _plan.Starts || _lobby == null || !_lobby.SteamReady
+                || _lobby.State is not (LobbyState.Idle or LobbyState.Failed) || _matchSession || _drops.Reconnecting)
+                return null;
+            var place = RunRejoin.Current;
+            bool live = _session != null && _session.State != SessionState.Ended;
+            return RunRejoin.Offers(place, RunSeedNow(), live) ? place : null;
+        }
+    }
+
+    // REVIEW(fable): U3. A direct join to the remembered host's Steam id from a game in the middle of the run (the
+    // lobby is closed during a run; the host lets the player back in while their place is kept, CoopSession
+    // RunPlaceOf). Once in, the catch-up takes this game to the host's room as after any late start.
+    /// <summary>The window's "Rejoin the run". Null = started, else why not (English, for the log).</summary>
+    internal string RejoinRun()
+    {
+        var place = RejoinOffer;
+        if (place == null)
+            return "no run to rejoin";
+        LastRejoinEnd = null;
+        RejoinRunWasOver = false;
+        LastRejoinHost = place.HostName ?? "";
+        ApplyLobbySettings(); // the rich presence text in this player's language
+        _drops.Reset();
+        _steamHost = place.Host; // also to join again after a broken line (package DC's Retry)
+        _rejoinSession = true;
+        var transport = SteamTransport.Join(place.Host);
+        string why = StartAtRuntime(transport, transport.HostPeer, Protocol.MaxPlayers, rejoin: true);
+        if (why != null)
+            _rejoinSession = false;
+        Plugin.Log.LogInfo(FormattableString.Invariant($"[Coop] rejoining {place.HostName}'s run (seed {place.Seed}): ") + (why ?? "started"));
+        CoopTrace.Write("rejoin-run", what: why ?? "started", name: place.HostName, amount: place.Seed);
+        return why;
+    }
+
+    /// <summary>The window's Leave for a rejoin session (it has no Steam lobby).</summary>
+    internal void LeaveRejoin()
+    {
+        if (InRejoinSession)
+            Stop();
+    }
+
+    /// <summary>U3: a client in its host's run remembers it (once a second); in a castle it is forgotten.</summary>
+    private void TickRejoinMemory(double now)
+    {
+        if (now < _nextRejoinMemory)
+            return;
+        _nextRejoinMemory = now + 1;
+        if (InCastle)
+        {
+            if (RunRejoin.Current != null)
+                RunRejoin.Forget("in the castle: the run is over for this game");
+            return;
+        }
+        if (_session is not { State: SessionState.Active, IsHost: false } session || _steamHost == 0 || _plan.Starts
+            || Plugin.CoopRejoinAfterCrash?.Value == false)
+            return;
+        // the host's run: its run id came with the seed this game plays (CoopWorld.RunIdSeed)
+        if (RunSeedNow() is not int seed || CoopWorld.RunId == 0 || CoopWorld.RunIdSeed != seed)
+            return;
+        var known = RunRejoin.Current;
+        string hostName = session.PlayerAt(0)?.Name ?? "";
+        if (known != null && known.Host == _steamHost && known.Seed == seed && known.HostName == hostName)
+            return;
+        RunRejoin.Remember(_steamHost, hostName, seed);
     }
 
     /// <summary>Hosting and joining happen in the castle only [DECISION: joining mid-run isn't possible yet].</summary>
@@ -551,6 +651,7 @@ internal sealed class CoopRuntime : MonoBehaviour
         _options.TimeoutSeconds = _drops.Settings.DropSeconds;
         _options.HandshakeTimeoutSeconds = HandshakeSeconds;
         _options.RejoinWindowSeconds = _drops.Settings.RejoinWindowSeconds;
+        _options.KeepRunPlaces = Plugin.CoopRejoinAfterCrash?.Value ?? true; // U3: back into the run after a crash
         _session = host.IsNone
             ? CoopSession.Host(transport, _options, Now)
             : CoopSession.Join(transport, host, _options, Now);
@@ -578,6 +679,7 @@ internal sealed class CoopRuntime : MonoBehaviour
         {
             Plugin.Log.LogInfo($"[Coop] {p.Name} joined (slot {p.Slot})");
             _sentLoadout = null; // the newcomer needs this player's gear
+            _sentBuild = null;
             if (_session.IsHost)
                 _matchmaking?.OnSessionUp();
             _drops.Joined(p.Slot, p.Name, p.PlayerId, Now);
@@ -722,6 +824,18 @@ internal sealed class CoopRuntime : MonoBehaviour
         _runtimeSession = false;
         _closeEnded = true;
         Application.runInBackground = _runInBackgroundBefore;
+        // U3: ended on purpose (this player left, the host's goodbye, a kick, a refusal): no run to go back to. A broken
+        // line (playing on alone after the tries) keeps it: the host keeps the place until its run ends.
+        if (session != null && !session.IsHost && why is not (LeaveReason.ConnectionLost or LeaveReason.Timeout))
+            RunRejoin.Forget("the session ended: " + why + (session.Rejection != RejectReason.None ? " / " + session.Rejection : ""));
+        if (_rejoinSession)
+        {
+            // a rejoin has no Steam lobby: the window says why it ended from here
+            _rejoinSession = false;
+            LastRejoinEnd = (why, session?.Rejection ?? RejectReason.None, session?.HostModVersion ?? "");
+            CoopTrace.Write("rejoin-session-ended", what: why + (session?.Rejection is { } r && r != RejectReason.None ? " / " + r : ""));
+            return;
+        }
         if (_matchSession)
         {
             // A matchmaking session (package MM) has no lobby: the window shows why it ended from here.
@@ -928,6 +1042,8 @@ internal sealed class CoopRuntime : MonoBehaviour
         }
         try { TickDrops(now); }
         catch (Exception e) { Fail("the connection watch", e); }
+        try { TickRejoinMemory(now); }
+        catch (Exception e) { Fail("the remembered run", e); }
         if (_session == null || _session.State == SessionState.Ended)
         {
             if (_rejoinAt >= 0 && now >= _rejoinAt && !_drops.Reconnecting && !_drops.IsSolo)
@@ -960,6 +1076,7 @@ internal sealed class CoopRuntime : MonoBehaviour
             {
                 SendLocal(now);
                 SendLoadout(now);
+                SendBuild(now);
             }
             catch (Exception e) { Fail("sending this player", e); }
             try { DrawRemotes(now); }
@@ -1112,6 +1229,71 @@ internal sealed class CoopRuntime : MonoBehaviour
         SendEvent(TeammateEvent.ForFollower(TeammateFollowers.Local)); // with the gear: a newcomer gets it too
     }
 
+    /// <summary>This game's dark abilities, inscriptions and stats for the teammates' Codex (COOP_LOG 80 o): checked
+    /// every 2 s, sent when changed (TeammateBuild.Equals ignores a thousandth).</summary>
+    private void SendBuild(double now)
+    {
+        if (now < _nextBuildCheck)
+            return;
+        _nextBuildCheck = now + 2;
+        var build = BuildOf(Singleton<Service>.Instance?.levelManager?.player);
+        if (build == null || build.Equals(_sentBuild))
+            return;
+        _sentBuild = build;
+        SendEvent(TeammateEvent.ForBuild(build));
+    }
+
+    /// <summary>The stats a teammate's Codex shows (the You page's list).</summary>
+    internal static readonly Characters.Stat.Kind[] BuildStats =
+    {
+        Characters.Stat.Kind.Health, Characters.Stat.Kind.TakingDamage, Characters.Stat.Kind.PhysicalAttackDamage,
+        Characters.Stat.Kind.MagicAttackDamage, Characters.Stat.Kind.BasicAttackSpeed, Characters.Stat.Kind.MovementSpeed,
+        Characters.Stat.Kind.ChargingSpeed, Characters.Stat.Kind.SkillCooldownSpeed, Characters.Stat.Kind.SwapCooldownSpeed,
+        Characters.Stat.Kind.EssenceCooldownSpeed, Characters.Stat.Kind.CriticalChance, Characters.Stat.Kind.CriticalDamage,
+        Characters.Stat.Kind.AttackDamage, Characters.Stat.Kind.BasicAttackDamage, Characters.Stat.Kind.SkillAttackDamage,
+        Characters.Stat.Kind.ProjectileAttackDamage, Characters.Stat.Kind.SkillAttackSpeed, Characters.Stat.Kind.DashCooldownSpeed,
+        Characters.Stat.Kind.PoisonTickFrequency, Characters.Stat.Kind.BleedDamage, Characters.Stat.Kind.EmberDamage,
+        Characters.Stat.Kind.FreezeDuration, Characters.Stat.Kind.StunDuration,
+    };
+
+    internal static TeammateBuild BuildOf(Characters.Character player)
+    {
+        var inventory = player != null ? player.playerComponents?.inventory : null;
+        if (inventory == null || player.stat == null)
+            return null;
+        var build = new TeammateBuild();
+        var upgrades = inventory.upgrade?.upgrades;
+        if (upgrades != null)
+            foreach (var upgrade in upgrades)
+                if (upgrade?.reference != null)
+                    build.Dark.Add(upgrade.reference.name);
+        var inscriptions = inventory.synergy?.inscriptions;
+        if (inscriptions != null)
+            foreach (var key in Characters.Gear.Synergy.Inscriptions.Inscription.keys)
+            {
+                if (key == Characters.Gear.Synergy.Inscriptions.Inscription.Key.None)
+                    continue;
+                var inscription = inscriptions[key];
+                if (inscription != null && inscription.count > 0)
+                    build.Inscriptions.Add(((int)key, inscription.count, inscription.isSuper));
+            }
+        foreach (var kind in BuildStats)
+            build.Stats[kind.index] = (float)player.stat.GetFinal(kind);
+        var held = inventory.weapon?.current;
+        var damage = held != null ? held.GetComponent<Characters.AttackDamage>() : null;
+        if (damage != null)
+        {
+            build.Stats[TeammateBuild.SkullMin] = damage.minAttackDamage;
+            build.Stats[TeammateBuild.SkullMax] = damage.maxAttackDamage;
+        }
+        return build;
+    }
+
+    /// <summary>The teammates whose gear this game knows, by slot (the Codex's You page: their builds).</summary>
+    internal List<(int Slot, string Name, Loadout Loadout, TeammateBuild Build)> TeammateBuilds() =>
+        _remotes.Values.Where(r => r.Loadout != null && _session?.PlayerAt(r.Slot) != null)
+            .OrderBy(r => r.Slot).Select(r => (r.Slot, r.Name, r.Loadout, r.Build)).ToList();
+
     private static Loadout LoadoutOf(Characters.Character player)
     {
         var inventory = player.playerComponents?.inventory;
@@ -1215,6 +1397,11 @@ internal sealed class CoopRuntime : MonoBehaviour
         if (e == null)
             return;
         var remote = RemoteOf(message.FromSlot);
+        if (e.Kind == TeammateEventKind.Build)
+        {
+            remote.Build = e.Build; // for the Codex only: nothing to play on the copy
+            return;
+        }
         if (e.Kind == TeammateEventKind.Loadout)
         {
             remote.Loadout = e.Loadout;
@@ -1323,6 +1510,9 @@ internal sealed class CoopRuntime : MonoBehaviour
             }
             _tags.Update(remote.Slot, remote.Name, drawable ? remote.Avatar?.Character : null, remote.Health, remote.MaxHealth);
         }
+        // where am I: the arrow over this game's own character while a teammate is drawn here (COOP_LOG 80 m)
+        var own = Singleton<Service>.Instance?.levelManager?.player;
+        _tags.Own(inMap && CoopCopies.Count > 0 && own != null ? own : null);
     }
 
     // ------------------------------------------------------------------ for the test probe (Testing/CoopProbe)
@@ -1427,6 +1617,8 @@ internal sealed class CoopRuntime : MonoBehaviour
         catch (Exception) { }
         Follow(null);
         CoopTrace.Write("quit");
+        if (_session != null && _session.State != SessionState.Ended && !_session.IsHost)
+            RunRejoin.Forget("the game was closed during the session (a goodbye: the host keeps no place)");
         CoopTrace.Stop();
         CoopProbe.Stop();
         try

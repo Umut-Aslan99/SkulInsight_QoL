@@ -25,6 +25,9 @@ public enum TeammateEventKind : byte
     Grave = 7,
     /// <summary>The teammate's follower (TeammateFollowers: the Fairy Tale's Oberon), "" when none. [name str].</summary>
     Follower = 8,
+    /// <summary>The teammate's dark abilities, inscriptions and stats for the Codex (TeammateBuild, COOP_LOG 80 o).
+    /// An older game reads it as an unknown kind and skips it.</summary>
+    Build = 9,
 }
 
 /// <summary>Projectile flags of a shot event.</summary>
@@ -46,6 +49,7 @@ public sealed class TeammateEvent
 {
     public TeammateEventKind Kind;
     public Loadout Loadout;
+    public TeammateBuild Build;
     /// <summary>Motion: the action's path below the character (each name without "(Clone)"), the motion's index in
     /// the action, and its speed (Character.onStartMotion's run speed).</summary>
     public string ActionPath = "";
@@ -67,6 +71,8 @@ public sealed class TeammateEvent
     public static TeammateEvent ForSpot(TeammateEventKind kind, float x, float y) => new() { Kind = kind, OffsetX = x, OffsetY = y };
 
     public static TeammateEvent ForLoadout(Loadout loadout) => new() { Kind = TeammateEventKind.Loadout, Loadout = loadout };
+
+    public static TeammateEvent ForBuild(TeammateBuild build) => new() { Kind = TeammateEventKind.Build, Build = build };
 
     public static TeammateEvent ForMotion(string actionPath, int motionIndex, float speed, bool nonblock = false) =>
         new()
@@ -92,6 +98,9 @@ public sealed class TeammateEvent
         {
             case TeammateEventKind.Loadout:
                 (Loadout ?? new Loadout()).Write(w);
+                break;
+            case TeammateEventKind.Build:
+                (Build ?? new TeammateBuild()).Write(w);
                 break;
             case TeammateEventKind.Projectile:
                 w.WriteString(ProjectileName, 128);
@@ -130,6 +139,8 @@ public sealed class TeammateEvent
         {
             case TeammateEventKind.Loadout:
                 return ForLoadout(Loadout.Read(r));
+            case TeammateEventKind.Build:
+                return ForBuild(TeammateBuild.Read(r));
             case TeammateEventKind.Motion:
             case TeammateEventKind.NonblockMotion:
                 string path = r.ReadString(512);

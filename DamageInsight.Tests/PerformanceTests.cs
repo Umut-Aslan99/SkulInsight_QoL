@@ -132,6 +132,35 @@ public class PerformanceTests : IDisposable
         Assert.Contains("drawing the frame", PerfStats.FreezeVerdict("", "drawing", "").Text);
     }
 
+    // The test freeze's real stack scan (2026-12-06, launch option test-hang), shortened.
+    private const string TestHangStack =
+        "at ntdll.dll+0xa0fd4\n   KERNELBASE.dll+0x6edc9\n   mono-2.0-bdwgc.dll+0x2113c\n" +
+        "   (wrapper managed-to-native) System.Threading.Thread:SleepInternal\n   BepInEx.Logging.ManualLogSource:Log\n" +
+        "   System.Threading.Thread:Sleep\n   DamageInsight.Crash.PerfMonitor:TestHang\n" +
+        "   (wrapper write-barrier) object:wbarrier_conc\n   DamageInsight.Crash.PerfMonitor:Update\n   UnityPlayer.dll+0xac7f9\n" +
+        "   ... (64 KB of stack read)";
+
+    [Fact]
+    public void A_freeze_stack_names_its_innermost_script_method_and_ours_is_ours()
+    {
+        Assert.Equal("DamageInsight.Crash.PerfMonitor:TestHang", PerfStats.StackOwner(TestHangStack));
+        var ours = PerfStats.FreezeVerdict("", "updates", "", PerfStats.StackOwner(TestHangStack));
+        Assert.Equal(Blame.Mod, ours.Blame);
+        Assert.Contains("PerfMonitor:TestHang", ours.Text);
+        Assert.Equal(Blame.Mod, SessionReport.BlameOf(ours.Text));
+
+        // the game's own method (a Harmony patch's dynamic method counts as the game method it stands for)
+        string game = "at UnityPlayer.dll+0x1\n   (wrapper dynamic-method) Characters.Character:DMD<Characters.Character::Update>\n   Level.Map:Update";
+        Assert.Equal("Characters.Character:DMD<Characters.Character::Update>", PerfStats.StackOwner(game));
+        var theirs = PerfStats.FreezeVerdict("", "updates", "", PerfStats.StackOwner(game));
+        Assert.Equal(Blame.Game, theirs.Blame);
+        Assert.Contains("innermost script method on its stack: Characters.Character", theirs.Text);
+
+        Assert.Equal("", PerfStats.StackOwner("at ntdll.dll+0x1\n   UnityPlayer.dll+0x2\n   System.Threading.Thread:Sleep"));
+        Assert.Equal("", PerfStats.StackOwner(""));
+        Assert.DoesNotContain("innermost", PerfStats.FreezeVerdict("", "updates", "").Text); // no stack read: as before
+    }
+
     [Fact]
     public void A_freeze_that_never_ends_is_the_next_starts_verdict()
     {

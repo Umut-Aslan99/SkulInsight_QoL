@@ -33,7 +33,7 @@ namespace DamageInsight.Coop;
 /// </summary>
 // REVIEW(fable): the reward wait (COOP_LOG 57): Ready message + host-side gate; is "doors open" the right "done", and
 // is keeping early presses (instead of refusing them) right?
-internal sealed class CoopDoors
+internal sealed partial class CoopDoors
 {
     /// <summary>A press the host's state does not show yet is sent again this often, for this long. The host can
     /// refuse a press: its fight ends a moment after a client's (the death messages take the trip).</summary>
@@ -78,9 +78,19 @@ internal sealed class CoopDoors
         _tags = tags;
         _panel = new DoorVotePanel(tags);
         session.RegisterHandler(MessageType.DoorVote, OnMessage);
+        Current = this;
     }
 
-    public void Dispose() => _panel.Destroy();
+    /// <summary>The session's doors (for the reward hold's game hooks, RewardHold.cs).</summary>
+    internal static CoopDoors Current { get; private set; }
+
+    public void Dispose()
+    {
+        _panel.Destroy();
+        EndHoldNotice();
+        if (Current == this)
+            Current = null;
+    }
 
     private static int Seed => Data.GameData.Save.instance.randomSeed;
 
@@ -91,17 +101,66 @@ internal sealed class CoopDoors
     {
         if (gate == null || !_world.RoomLoaded || _world.Busy)
             return;
-        uint room = CoopWorld.CurrentRoom();
-        int door = (int)gate._nodeIndex;
-        double now = Time.realtimeSinceStartupAsDouble;
+        PressDoor(CoopWorld.CurrentRoom(), (int)gate._nodeIndex, Time.realtimeSinceStartupAsDouble, gate._interactSound,
+            gate.transform.position);
+    }
+
+    /// <summary>This game's player picked a door (or the Ghost's Exit, ExitVote.cs): a vote, or a vote taken back.</summary>
+    private void PressDoor(uint room, int door, double now, SoundInfo sound, Vector3 at)
+    {
+        if (Plugin.CoopDoorVoteTakeBack?.Value != false && MyPick(room) == door && now - _wishSince > TakeBackAfter)
+        {
+            // the door this player picked, pressed again: the pick goes back (Umut 2026-12-05: "a way to cancel the
+            // door choice, in case the others aren't ready and the timer is already ticking down"; COOP_LOG 79 C1)
+            _wishDoor = -1;
+            _wishSince = now;
+            if (sound != null)
+                PersistentSingleton<SoundManager>.Instance?.PlaySound(sound, at);
+            CoopTrace.Write("vote-take-back", room, door, slot: _session.LocalSlot);
+            if (_session.IsHost)
+                TakeBack(_session.LocalSlot, room, now);
+            else
+            {
+                _writer.Reset();
+                DoorVoteMessages.Write(_writer, DoorVoteMessage.Withdraw(room));
+                _session.Send(0, MessageType.DoorVote, _writer, Delivery.Reliable);
+            }
+            return;
+        }
         if (_wishDoor == door && _wishRoom == room && now - _wishSince < WishSeconds)
             return; // the same door again: the vote stands
         _wishRoom = room;
         _wishDoor = door;
         _wishSince = _wishSent = now;
-        PersistentSingleton<SoundManager>.Instance?.PlaySound(gate._interactSound, gate.transform.position);
+        if (sound != null)
+            PersistentSingleton<SoundManager>.Instance?.PlaySound(sound, at);
         CoopTrace.Write("vote-press", room, door, slot: _session.LocalSlot);
         Send(room, door, now);
+    }
+
+    /// <summary>A press this soon after the pick is a double press, not a take-back.</summary>
+    private const double TakeBackAfter = 0.6;
+
+    /// <summary>This game's pick in the room as the host has it (or this game's own press on its way), -1 = none.</summary>
+    private int MyPick(uint room)
+    {
+        int slot = _session.LocalSlot;
+        if (_session.IsHost && _vote != null && _voteRoom == room)
+            return _vote.IsResolved ? -1 : _vote.VoteOf(slot) >= 0 ? _vote.VoteOf(slot) : _early[slot];
+        if (_stateAt >= 0 && _state.Room == room && !_state.Resolved && _state.VoteOf(slot) >= 0)
+            return _state.VoteOf(slot);
+        return _wishRoom == room ? _wishDoor : -1;
+    }
+
+    /// <summary>Host: a player takes their pick back (also a press kept while the reward wait runs).</summary>
+    private void TakeBack(int slot, uint room, double now)
+    {
+        if (!_world.IsHost || _vote == null || _voteRoom != room || _vote.IsResolved || !PartyState.IsSlot(slot))
+            return;
+        _early[slot] = -1;
+        _vote.Withdraw(slot, now);
+        CoopTrace.Write("vote-taken-back", room, what: _vote.SecondsLeft(now) < 0 ? "no picks left: the countdown stopped" : null, slot: slot);
+        Tell(now);
     }
 
     private void Send(uint room, int door, double now)
@@ -146,10 +205,22 @@ internal sealed class CoopDoors
                 Cast(message.FromSlot, m.Room, m.Door, now);
             return;
         }
+        if (m.Kind == DoorVoteMessageKind.Withdraw)
+        {
+            if (_session.IsHost && message.FromSlot != _session.LocalSlot)
+                TakeBack(message.FromSlot, m.Room, now);
+            return;
+        }
         if (m.Kind == DoorVoteMessageKind.Ready)
         {
             if (_session.IsHost && message.FromSlot != _session.LocalSlot)
                 Ready(message.FromSlot, m.Room, now);
+            return;
+        }
+        if (m.Kind == DoorVoteMessageKind.Hold)
+        {
+            if (!_session.IsHost && message.FromSlot == 0)
+                ShowHold(m.Room, m.GateSeconds, m.ReadyMask);
             return;
         }
         if (_session.IsHost || message.FromSlot != 0)
@@ -253,6 +324,7 @@ internal sealed class CoopDoors
                 }
             }
         }
+        HoldTick(now);
         Resend(now);
         Show(now);
     }
@@ -392,6 +464,8 @@ internal sealed class CoopDoors
     /// </summary>
     private static bool Open(int door)
     {
+        if (door == ExitDoor && ExitRoom())
+            return true; // the Ghost's Exit (ExitVote.cs): its room's fight is long over when it talks
         if (!FightOver())
             return false;
         foreach (var gate in Gates())
@@ -409,7 +483,12 @@ internal sealed class CoopDoors
         CoopRunJournal.Current?.Door(state);
         _shots = 0;
         if (state.Room == CoopWorld.CurrentRoom())
-            _panel.SetDoors(Gates()); // now: the room and its doors are gone while the next one loads
+        {
+            if (ExitRoom())
+                _panel.SetExit(ExitPicture(), ExitDoor); // the Ghost's Exit (ExitVote.cs)
+            else
+                _panel.SetDoors(Gates()); // now: the room and its doors are gone while the next one loads
+        }
     }
 
     private void Show(double now)

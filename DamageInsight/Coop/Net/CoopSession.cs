@@ -110,8 +110,20 @@ public sealed class CoopSession : ITransportListener
     /// <summary>The player in a slot, or null.</summary>
     public RosterEntry PlayerAt(int slot) => (uint)slot < Protocol.MaxPlayers ? _slots[slot] : null;
 
-    /// <summary>The host's side: whether new players may join (false = Reject NotAccepting).</summary>
-    public bool AcceptingPlayers { get; set; } = true;
+    /// <summary>The host's side: whether new players may join (false = Reject NotAccepting). Turning it on (the host
+    /// is back in its castle: the run is over) forgets the run's places (<see cref="RunPlaceOf"/>).</summary>
+    public bool AcceptingPlayers
+    {
+        get => _accepting;
+        set
+        {
+            if (value && !_accepting)
+                _runPlaces.Clear();
+            _accepting = value;
+        }
+    }
+
+    private bool _accepting = true;
 
     /// <summary>The host's side: who may join (the peer, the player id from its Hello); null = anyone. A matchmaking
     /// session lets in only the matched players (their Steam ids), everyone else gets Reject NotAccepting.</summary>
@@ -212,6 +224,27 @@ public sealed class CoopSession : ITransportListener
                 return s;
         return -1;
     }
+
+    // ---- back into the run after a crash (COOP_LOG 80 g, Umut's U3) ---------------------------------------------
+
+    // REVIEW(fable): U3. A player whose line broke during a run keeps a place in it until the run ends (the host's
+    // castle), also after the rejoin window: a game that crashed restarts (BepInEx, the title screen, Skul continues
+    // its saved run) in a minute or two, often after the 120 s window, and was turned away for the rest of the run
+    // (NotAccepting). Such a place only lets that player back in from a game in the same run (its seed); it holds no
+    // slot (FreeSlot ignores it: nobody else may join during a run anyway) and nothing waits for it.
+    private readonly Dictionary<ulong, int> _runPlaces = new();
+
+    /// <summary>The host's side: the slot of this player's place in the running run (their line broke during it), or
+    /// -1. Kept until the host is back in its castle (<see cref="AcceptingPlayers"/>); only with
+    /// <see cref="SessionOptions.KeepRunPlaces"/>.</summary>
+    public int RunPlaceOf(ulong playerId) => _runPlaces.TryGetValue(playerId, out int slot) ? slot : -1;
+
+    /// <summary>
+    /// The host's side, for a player with a place in the run but no kept slot: back in only from a game in this very
+    /// run (its Hello says so, with the host's seed). A game in its castle, in another run or too old to tell: no.
+    /// </summary>
+    public static bool BackIntoTheRun(int? hostRun, bool told, bool inRun, int seed) =>
+        hostRun.HasValue && told && inRun && seed == hostRun.Value;
 
     /// <summary>The host's side: the slot is no longer kept (the player came back, or gave up: a new game may take it).</summary>
     public void Release(int slot)
@@ -561,6 +594,7 @@ public sealed class CoopSession : ITransportListener
         }
 
         int reserved = ReservedSlotOf(playerId);
+        int runPlace = reserved < 0 && !AcceptingPlayers ? RunPlaceOf(playerId) : -1;
         int slot = -1;
         RejectReason reason = RejectReason.None;
         string detail = "";
@@ -579,8 +613,16 @@ public sealed class CoopSession : ITransportListener
         else if (PlayerIdTaken(playerId))
             reason = RejectReason.DuplicatePlayer;
         // A player who dropped comes back to their kept slot also during a run (package DC).
-        else if (reserved < 0 && !AcceptingPlayers)
+        else if (reserved < 0 && !AcceptingPlayers && runPlace < 0)
             reason = RejectReason.NotAccepting;
+        // U3: back into the run after a crash, past the rejoin window: only from a game in this run.
+        else if (runPlace >= 0 && !BackIntoTheRun(Options.RunSeed?.Invoke(), toldRun, inRun, runSeed))
+        {
+            reason = RejectReason.NotAccepting;
+            detail = !toldRun ? "back into the run from a game that doesn't tell its run"
+                : inRun ? FormattableString.Invariant($"back into the run from another run (seed {runSeed})")
+                : "back into the run from a castle";
+        }
         // REVIEW(fable): SPECS_0.17.4 J. A rejoin during a run only from a game still in this run (not one restarted).
         else if (reserved >= 0 && !AcceptingPlayers && RejoinFromOutsideTheRun(Options.RunSeed?.Invoke(), toldRun, inRun, runSeed))
         {
@@ -590,7 +632,7 @@ public sealed class CoopSession : ITransportListener
         // REVIEW(fable): matchmaking (package MM): only the matched players may join; others get NotAccepting.
         else if (Admit != null && !Admit(p.Id, playerId))
             reason = RejectReason.NotAccepting;
-        else if ((slot = reserved >= 0 ? reserved : FreeSlot()) < 0)
+        else if ((slot = reserved >= 0 ? reserved : runPlace >= 0 && SlotFree(runPlace) ? runPlace : FreeSlot()) < 0)
             reason = RejectReason.Full;
         if (reason != RejectReason.None)
         {
@@ -600,6 +642,7 @@ public sealed class CoopSession : ITransportListener
 
         if (reserved >= 0)
             Release(reserved);
+        _runPlaces.Remove(playerId); // back (a new drop gives a new place)
         var entry = new RosterEntry(slot, playerId, Protocol.CleanName(name, slot), p.Id);
         p.Player = entry;
         p.NextPing = _now;
@@ -609,7 +652,7 @@ public sealed class CoopSession : ITransportListener
         RebuildRoster();
         SendWelcome(p);
         SendRoster(LeaveReason.Goodbye, p); // the others hear of the new player
-        Note(FormattableString.Invariant($"{entry.Name} {(reserved >= 0 ? "came back to" : "joined in")} slot {slot} (peer {p.Id})"));
+        Note(FormattableString.Invariant($"{entry.Name} {(reserved >= 0 ? "came back to" : runPlace >= 0 ? "came back into the run in" : "joined in")} slot {slot} (peer {p.Id})"));
         PlayerJoined?.Invoke(entry);
     }
 
@@ -763,6 +806,12 @@ public sealed class CoopSession : ITransportListener
             _reservedId[entry.Slot] = entry.PlayerId;
             _reservedUntil[entry.Slot] = _now + Options.RejoinWindowSeconds;
         }
+        // U3: a broken line during a run keeps the player's place in it until the run ends; leaving on purpose or a
+        // kick doesn't.
+        if (LeaveReasons.IsDrop(reason) && !_accepting && Options.KeepRunPlaces)
+            _runPlaces[entry.PlayerId] = entry.Slot;
+        else
+            _runPlaces.Remove(entry.PlayerId);
         RebuildRoster();
         SendRoster(reason, null);
         Note(FormattableString.Invariant($"{entry.Name} (slot {entry.Slot}) left: {reason}") +
@@ -777,6 +826,8 @@ public sealed class CoopSession : ITransportListener
             if (e != null)
                 _roster.Add(e);
     }
+
+    private bool SlotFree(int slot) => slot > 0 && slot < _maxPlayers && _slots[slot] == null && !IsReserved(slot);
 
     private int FreeSlot()
     {
@@ -1010,6 +1061,11 @@ public sealed class SessionOptions
     /// unknown). A client sends it in its Hello; a host in a run lets a rejoin in only from a game in the same run
     /// (SPECS_0.17.4 J: a game restarted after a crash comes from its castle with its own save's character).</summary>
     public Func<int?> RunSeed { get; set; }
+
+    /// <summary>The host's side: a player whose line broke during a run may come back into it until the run ends,
+    /// also after <see cref="RejoinWindowSeconds"/>, from a game in the same run (a crash and a restart: U3, setting
+    /// Coop/RejoinAfterCrash).</summary>
+    public bool KeepRunPlaces { get; set; }
 
     /// <summary>Ping/pong pairs each <see cref="NetClock"/> keeps.</summary>
     public int ClockWindow { get; set; } = NetClock.DefaultWindow;

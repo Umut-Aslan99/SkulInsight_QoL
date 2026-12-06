@@ -57,6 +57,9 @@ public sealed class CoopLaunch
     public string BotItems { get; private set; }
     /// <summary>--skulinsight-repro=NAME: a solo hand test that sets up a reported scenario (ReproRun), no co-op.</summary>
     public string Repro { get; private set; }
+    /// <summary>--skulinsight-test-hang=N (Debug builds): the main thread sleeps N seconds once, 30 s after the castle
+    /// loaded: a freeze for the freeze watch's report and its stack (A3). 0: none.</summary>
+    public int TestHangSeconds { get; private set; }
     /// <summary>--skulinsight-autorun: unattended run test (CoopAutoRun): the host leaves the castle once everyone is
     /// there and takes a door every so often; this copy's player takes no damage.</summary>
     public bool AutoRun { get; private set; }
@@ -287,6 +290,9 @@ public sealed class CoopLaunch
                 break;
             case "autorun-from":
                 if (TryInt(value, 0, 50, out int fromRoom)) AutoRunFrom = fromRoom;
+                break;
+            case "test-hang":
+                if (TryInt(value, 1, 120, out int hang)) TestHangSeconds = hang;
                 break;
             case "bot-attack":
                 if (float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float attack) && attack >= 100f && attack <= 100000f)

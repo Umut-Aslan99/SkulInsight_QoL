@@ -18,6 +18,8 @@ public sealed class CoopRandom : ICoopRandom
     public enum Purpose : uint
     {
         DoorFlip = 1,
+        /// <summary>The Essence Sanctuary's room piece per area (SanctuarySync).</summary>
+        SanctuaryRoom = 2,
     }
 
     private ulong _state;

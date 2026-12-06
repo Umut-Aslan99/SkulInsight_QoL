@@ -130,7 +130,8 @@ internal static class PlayerWatch
                 return;
             }
             CoopTrace.Write("stuck-moved", CoopWorld.CurrentRoom(), name: "this player",
-                what: "the game moved it out of the terrain from " + CoopTrace.Spot((Vector2)player.transform.position - (Vector2)map.transform.position),
+                what: "the game moved it out of the terrain from " + CoopTrace.Spot((Vector2)player.transform.position - (Vector2)map.transform.position)
+                      + ", wall: " + CoopTrace.WallNear(player),
                 slot: EnemySync.TraceSlotOf(player));
         }
         catch (System.Exception)

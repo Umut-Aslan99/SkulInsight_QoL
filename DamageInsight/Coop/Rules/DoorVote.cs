@@ -116,10 +116,13 @@ public sealed class DoorVote
         if (voted == 0)
         {
             // [DECISION] Every vote left with its player (or was withdrawn): nothing to decide, wait for a new first vote.
-            if (_deadline >= 0 && now >= _deadline)
-                _deadline = -1;
+            // The countdown stops at once (Umut's U11, 2026-12-05: "nobody voting = the timer stops"); the next first
+            // vote starts a full one. Before, it ran on until its end, so a pick taken back left the timer ticking.
+            _deadline = -1;
             return false;
         }
+        if (_deadline < 0)
+            _deadline = now + _settings.VoteSeconds; // a vote that counts again (its player was revived) restarts it
         bool everyone = voted == active;
         bool timedOut = !everyone && _deadline >= 0 && now >= _deadline;
         if (!everyone && !timedOut)

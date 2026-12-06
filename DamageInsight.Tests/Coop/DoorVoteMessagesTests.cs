@@ -118,6 +118,31 @@ public class DoorVoteMessagesTests
     }
 
     [Fact]
+    public void A_held_scene_names_the_wait_left_and_who_is_busy()
+    {
+        var read = RoundTrip(DoorVoteMessage.Held(0xDAE2F682, 41.26f, 0b0110));
+        Assert.Equal(DoorVoteMessageKind.Hold, read.Kind);
+        Assert.Equal(0xDAE2F682u, read.Room);
+        Assert.Equal(41.3f, read.GateSeconds, 3);
+        Assert.Equal(0b0110, read.ReadyMask);
+        var over = RoundTrip(DoorVoteMessage.Held(7, -1f, 0));
+        Assert.True(over.GateSeconds < 0);
+        Assert.Equal(0, over.ReadyMask);
+    }
+
+    [Fact]
+    public void A_take_back_names_only_the_room()
+    {
+        var w = new NetWriter();
+        DoorVoteMessages.Write(w, DoorVoteMessage.Withdraw(0xDAE2F682));
+        Assert.Equal(5, w.ToSegment().Count);
+        var read = RoundTrip(DoorVoteMessage.Withdraw(0xDAE2F682));
+        Assert.Equal(DoorVoteMessageKind.Withdraw, read.Kind);
+        Assert.Equal(0xDAE2F682u, read.Room);
+        Assert.Equal(-1, read.Door);
+    }
+
+    [Fact]
     public void During_the_reward_wait_the_state_shows_kept_presses_who_is_busy_and_the_wait()
     {
         var party = Party(2);

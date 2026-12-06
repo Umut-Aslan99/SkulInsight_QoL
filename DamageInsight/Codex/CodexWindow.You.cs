@@ -48,6 +48,7 @@ public sealed partial class CodexWindow
         _essenceSlot = _statsSlot = null;
         _youEmpty = _darkHeading = null;
         _youContent = null;
+        ForgetWhoChips();
     }
 
     private void BuildYou(RectTransform panel)
@@ -133,6 +134,10 @@ public sealed partial class CodexWindow
 
     private void DrawYouList()
     {
+        var mates = Mates();
+        SyncWhoChips(mates);
+        if (_youWho >= 0 && DrawMateList(mates))
+            return; // a teammate's build (CodexWindow.Party.cs)
         var player = Player;
         var inventory = player?.playerComponents?.inventory;
         bool has = inventory != null;
@@ -230,11 +235,17 @@ public sealed partial class CodexWindow
         var steps = inscription.steps;
         if (steps == null || steps.Count == 0)
             return "";
-        int step = inscription.step, last = steps.Count - 1;
+        return StepText(steps, inscription.step, inscription.count, compact);
+    }
+
+    /// <summary>The step text of a count on these steps (this player's or a teammate's).</summary>
+    private static string StepText(IList<int> steps, int step, int count, bool compact)
+    {
+        int last = steps.Count - 1;
         string now = step > 0 ? Loc.F("Step {0}", step) : Loc.T("No step yet");
         if (step >= last)
             return compact ? Loc.T("max") : $"{now} ({Loc.T("max")})";
-        int more = steps[step + 1] - inscription.count;
+        int more = steps[step + 1] - count;
         string next = Loc.P("{0} more for step {1}", "{0} more for step {1}", more, step + 1);
         return compact ? next : $"{now}  ·  {next}";
     }
@@ -254,9 +265,11 @@ public sealed partial class CodexWindow
         _nextText.text = "";
         _portraitMark.text = "";
 
+        string id = _selectedId ?? CodexNavigation.YouDefault;
+        if (_youWho >= 0 && DrawMateDetail(Mates(), id))
+            return; // a teammate's build (CodexWindow.Party.cs)
         var player = Player;
         var inventory = player?.playerComponents?.inventory;
-        string id = _selectedId ?? CodexNavigation.YouDefault;
         if (inventory == null)
         {
             ShowYou(null, Loc.T("You"), "", Loc.T("Start a run to see your character here."), id);
@@ -350,20 +363,34 @@ public sealed partial class CodexWindow
     /// Every stat of the game's own panel (its names, in its format), then the damage stats the panel doesn't show,
     /// each with a short explanation.
     /// </summary>
-    private static string StatsText(Character player, StatSnapshot snapshot)
+    private static string StatsText(Character player, StatSnapshot snapshot) =>
+        StatsSheet(kind => player.stat.GetFinal(kind), snapshot.SkullMin, snapshot.SkullMax, null, 0, 0);
+
+    /// <summary>
+    /// The stats sheet of anyone: <paramref name="final"/> gives a stat's value (NaN: not known), then the held
+    /// skull's damage. <paramref name="you"/>: this player's own values, shown beside a teammate's to compare
+    /// (COOP_LOG 80 o), else null.
+    /// </summary>
+    private static string StatsSheet(Func<Stat.Kind, double> final, double skullMin, double skullMax,
+        Func<Stat.Kind, double> you, double youMin, double youMax)
     {
-        var stat = player.stat;
         var sb = new StringBuilder();
         string Pct(double v) => (v * 100).ToString("0", CultureInfo.InvariantCulture) + "%";
         string Signed(double v) => (v >= 0 ? "+" : "") + (v * 100).ToString("0.#", CultureInfo.InvariantCulture) + "%";
         string X(double v) => "x" + v.ToString("0.00", CultureInfo.InvariantCulture);
-        double F(Stat.Kind kind) => stat.GetFinal(kind);
-        void Row(string name, string value, string help)
+        string Seconds(string sign, double v) => sign + v.ToString("0.##", CultureInfo.InvariantCulture) + " s";
+        string Shown(double v, Func<double, string> format) => double.IsNaN(v) ? "-" : format(v);
+        void Line(string name, string value, string mine, string help)
         {
-            sb.Append(name).Append("<pos=58%><b>").Append(value).Append("</b>\n");
+            sb.Append(name).Append("<pos=58%><b>").Append(value).Append("</b>");
+            if (mine != null)
+                sb.Append($"  <color=#8A7058><size=85%>{Loc.F("(you: {0})", mine)}</size></color>");
+            sb.Append('\n');
             if (help.Length > 0)
                 sb.Append($"<size=80%><color=#8A7058>{help}</color></size>\n");
         }
+        void Row(string name, Stat.Kind kind, Func<double, string> format, string help) =>
+            Line(name, Shown(final(kind), format), you == null ? null : Shown(you(kind), format), help);
         string Game(string key, string fallback)
         {
             string text = CodexCatalog.Localize($"stat/{key}/name");
@@ -371,36 +398,38 @@ public sealed partial class CodexWindow
         }
 
         sb.Append(CodexPages.Heading(Loc.T("As in the game's panel"), "inscription:Fortress"));
-        Row(Game("health", Loc.T("Health")), F(Stat.Kind.Health).ToString("0", CultureInfo.InvariantCulture), "");
-        Row(Game("takingDamage", Loc.T("Damage taken")), X(F(Stat.Kind.TakingDamage)), Loc.T("Damage you take is multiplied by this (lower is better)."));
-        Row(Game("physicalAttackDamage", Loc.T("Physical attack")), Pct(F(Stat.Kind.PhysicalAttackDamage)), Loc.T("Multiplies your physical damage."));
-        Row(Game("magicalAttackDamage", Loc.T("Magic attack")), Pct(F(Stat.Kind.MagicAttackDamage)), Loc.T("Multiplies your magic damage."));
-        Row(Game("attackSpeed", Loc.T("Attack speed")), Pct(F(Stat.Kind.BasicAttackSpeed)), Loc.T("How fast basic attacks play."));
-        Row(Game("movementSpeed", Loc.T("Movement speed")), Pct(F(Stat.Kind.MovementSpeed) / 5.0), "");
-        Row(Game("chargingSpeed", Loc.T("Charge speed")), Pct(F(Stat.Kind.ChargingSpeed)), Loc.T("How fast charge attacks fill up."));
-        Row(Game("skillCooldownSpeed", Loc.T("Skill cooldown speed")), Pct(F(Stat.Kind.SkillCooldownSpeed)), Loc.T("Cooldowns run this much faster (200% = half the time)."));
-        Row(Game("swapCooldownSpeed", Loc.T("Swap cooldown speed")), Pct(F(Stat.Kind.SwapCooldownSpeed)), "");
-        Row(Game("essenceCooldownSpeed", Loc.T("Quintessence cooldown speed")), Pct(F(Stat.Kind.EssenceCooldownSpeed)), "");
-        Row(Game("criticalChance", Loc.T("Crit chance")), Signed(F(Stat.Kind.CriticalChance) - 1.0), "");
-        Row(Game("criticalDamage", Loc.T("Crit damage")), X(F(Stat.Kind.CriticalDamage)), Loc.T("A critical hit deals this much of its damage."));
+        Row(Game("health", Loc.T("Health")), Stat.Kind.Health, v => v.ToString("0", CultureInfo.InvariantCulture), "");
+        Row(Game("takingDamage", Loc.T("Damage taken")), Stat.Kind.TakingDamage, X, Loc.T("Damage you take is multiplied by this (lower is better)."));
+        Row(Game("physicalAttackDamage", Loc.T("Physical attack")), Stat.Kind.PhysicalAttackDamage, Pct, Loc.T("Multiplies your physical damage."));
+        Row(Game("magicalAttackDamage", Loc.T("Magic attack")), Stat.Kind.MagicAttackDamage, Pct, Loc.T("Multiplies your magic damage."));
+        Row(Game("attackSpeed", Loc.T("Attack speed")), Stat.Kind.BasicAttackSpeed, Pct, Loc.T("How fast basic attacks play."));
+        Row(Game("movementSpeed", Loc.T("Movement speed")), Stat.Kind.MovementSpeed, v => Pct(v / 5.0), "");
+        Row(Game("chargingSpeed", Loc.T("Charge speed")), Stat.Kind.ChargingSpeed, Pct, Loc.T("How fast charge attacks fill up."));
+        Row(Game("skillCooldownSpeed", Loc.T("Skill cooldown speed")), Stat.Kind.SkillCooldownSpeed, Pct, Loc.T("Cooldowns run this much faster (200% = half the time)."));
+        Row(Game("swapCooldownSpeed", Loc.T("Swap cooldown speed")), Stat.Kind.SwapCooldownSpeed, Pct, "");
+        Row(Game("essenceCooldownSpeed", Loc.T("Quintessence cooldown speed")), Stat.Kind.EssenceCooldownSpeed, Pct, "");
+        Row(Game("criticalChance", Loc.T("Crit chance")), Stat.Kind.CriticalChance, v => Signed(v - 1.0), "");
+        Row(Game("criticalDamage", Loc.T("Crit damage")), Stat.Kind.CriticalDamage, X, Loc.T("A critical hit deals this much of its damage."));
 
         sb.Append(CodexPages.Heading(Loc.T("Hidden damage stats"), "inscription:Arms"));
         sb.Append($"<size=85%><color=#8A7058>{Loc.T("Not on the game's panel; the mod's numbers use them.")}</color></size>\n");
-        Row(Loc.T("All damage"), Pct(F(Stat.Kind.AttackDamage)), Loc.T("Multiplies every hit (after the other bonuses are added up)."));
-        Row(Loc.T("Basic attack damage"), Pct(F(Stat.Kind.BasicAttackDamage)), Loc.T("Added to your attack for basic attacks."));
-        Row(Loc.T("Skill damage"), Pct(F(Stat.Kind.SkillAttackDamage)), Loc.T("Added to your attack for skills."));
-        Row(Loc.T("Projectile damage"), Pct(F(Stat.Kind.ProjectileAttackDamage)), Loc.T("Added to your attack for projectiles."));
-        Row(Loc.T("Skill speed"), Pct(F(Stat.Kind.SkillAttackSpeed)), Loc.T("How fast skills play."));
-        Row(Loc.T("Dash cooldown speed"), Pct(F(Stat.Kind.DashCooldownSpeed)), "");
-        if (snapshot.SkullMax > 0)
-            Row(Loc.T("Skull damage"), DescriptionFormatter.Range(snapshot.SkullMin, snapshot.SkullMax), Loc.T("The held skull's base damage: many hits are a percentage of it."));
+        Row(Loc.T("All damage"), Stat.Kind.AttackDamage, Pct, Loc.T("Multiplies every hit (after the other bonuses are added up)."));
+        Row(Loc.T("Basic attack damage"), Stat.Kind.BasicAttackDamage, Pct, Loc.T("Added to your attack for basic attacks."));
+        Row(Loc.T("Skill damage"), Stat.Kind.SkillAttackDamage, Pct, Loc.T("Added to your attack for skills."));
+        Row(Loc.T("Projectile damage"), Stat.Kind.ProjectileAttackDamage, Pct, Loc.T("Added to your attack for projectiles."));
+        Row(Loc.T("Skill speed"), Stat.Kind.SkillAttackSpeed, Pct, Loc.T("How fast skills play."));
+        Row(Loc.T("Dash cooldown speed"), Stat.Kind.DashCooldownSpeed, Pct, "");
+        if (skullMax > 0)
+            Line(Loc.T("Skull damage"), DescriptionFormatter.Range(skullMin, skullMax),
+                you == null ? null : youMax > 0 ? DescriptionFormatter.Range(youMin, youMax) : "-",
+                Loc.T("The held skull's base damage: many hits are a percentage of it."));
 
         sb.Append(CodexPages.Heading(Loc.T("Status effects"), "inscription:Poisoning"));
-        Row(Loc.T("Poison tick"), "-" + F(Stat.Kind.PoisonTickFrequency).ToString("0.##", CultureInfo.InvariantCulture) + " s", Loc.T("Taken off the time between poison hits."));
-        Row(Loc.T("Bleed damage"), Pct(F(Stat.Kind.BleedDamage)), "");
-        Row(Loc.T("Burn splash damage"), Pct(F(Stat.Kind.EmberDamage)), Loc.T("The splash of a burning enemy (damage and size)."));
-        Row(Loc.T("Freeze time"), "+" + F(Stat.Kind.FreezeDuration).ToString("0.##", CultureInfo.InvariantCulture) + " s", "");
-        Row(Loc.T("Stun time"), "+" + F(Stat.Kind.StunDuration).ToString("0.##", CultureInfo.InvariantCulture) + " s", "");
+        Row(Loc.T("Poison tick"), Stat.Kind.PoisonTickFrequency, v => Seconds("-", v), Loc.T("Taken off the time between poison hits."));
+        Row(Loc.T("Bleed damage"), Stat.Kind.BleedDamage, Pct, "");
+        Row(Loc.T("Burn splash damage"), Stat.Kind.EmberDamage, Pct, Loc.T("The splash of a burning enemy (damage and size)."));
+        Row(Loc.T("Freeze time"), Stat.Kind.FreezeDuration, v => Seconds("+", v), "");
+        Row(Loc.T("Stun time"), Stat.Kind.StunDuration, v => Seconds("+", v), "");
         return sb.ToString();
     }
 }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using Characters;
 using HarmonyLib;
@@ -53,7 +54,7 @@ internal static class OwnZoneTriggers
             __result = false;
             if (Traced.Add(__instance))
                 CoopTrace.Write("zone-own-only", CoopWorld.CurrentRoom(), name: __instance.name,
-                    what: "a teammate's copy is in it, this game's player isn't");
+                    what: "a teammate's copy is in it, this game's player isn't; " + ZoneWhere(__instance));
         }
         catch (Exception e)
         {
@@ -97,11 +98,29 @@ internal static class OwnZoneTriggers
         {
             ownOnly = true;
             foreach (var run in runs)
-                if (run == null || MakesEnemies(run))
+                if (run == null || MakesEnemies(run) || ControlsIronDoors(run))
                     ownOnly = false;
         }
         OwnOnly[zone] = ownOnly;
         return ownOnly;
+    }
+
+    /// <summary>For the trace: the map, the zone's place in it and what its invoker runs (a gate that stayed shut on one
+    /// game, Umut's DM ch4 map 19 on 2026-12-05, needed a prefab hunt to place: COOP_LOG 79 A4 / U10).</summary>
+    private static string ZoneWhere(EnterZone zone)
+    {
+        try
+        {
+            var map = Map.Instance;
+            string path = map != null ? RemoteAvatar.PathOf(zone.transform, map.transform) : zone.name;
+            string runs = _runsOf != null && _runsOf.TryGetValue(zone, out var list)
+                ? string.Join(", ", list.Where(r => r != null).Select(r => r.GetType().Name + " '" + r.name + "'")) : "-";
+            return "map " + (map != null ? map.name : "-") + ", zone " + path + ", runs " + runs;
+        }
+        catch (Exception e)
+        {
+            return "where: " + e.GetType().Name;
+        }
     }
 
     private static Dictionary<Trigger, List<Runnable>> _runsOf;
@@ -135,6 +154,23 @@ internal static class OwnZoneTriggers
             list.Add(fields.execute.GetValue(behaviour) as Runnable);
         }
         return index;
+    }
+
+    // REVIEW(fable): U10 follow-up (COOP_LOG 80 k). Was [DECISION] "the cage closes when the host's player walks in"
+    // (REVIEW_QUEUE 37 a); Umut 2026-12-06: "if a co-op player runs through ... it should also open for the host or
+    // other coops. Like 1 state for everyone".
+    /// <summary>
+    /// A runnable that closes or opens iron doors (Dark Mirror chapter 4's cages: "Close" = EnterZone -> ACutScene ->
+    /// ControlTrap Activate). The doors are the host's (IronDoors.cs: its game runs them, every game follows its Trap
+    /// events), so such a zone counts any player: a teammate walking in closes the cage on the host's game and with it
+    /// on everyone's. On a client the zone's own run is skipped by IronDoors anyway.
+    /// </summary>
+    private static bool ControlsIronDoors(Runnable run)
+    {
+        foreach (var control in run.GetComponentsInChildren<Runnables.ControlTrap>(true))
+            if (control != null && control._trap is Level.Traps.IronDoor)
+                return true;
+        return false;
     }
 
     private static readonly string[] EnemyWords = { "Wave", "Summon", "Enemy", "Boss", "Adventurer" };

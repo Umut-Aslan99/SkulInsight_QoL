@@ -33,6 +33,9 @@ public enum EnemyEventKind : byte
     /// the abilities' names joined by '|', Extra = the Dark Mirror level (its constructor). Clients make their puppet
     /// the same elite (DarkElites.cs).</summary>
     DarkElite = 10,
+    /// <summary>An iron door (Level.Traps.IronDoor, chapter 4's cages) closed (Extra 1) or opened (Extra 0) on the host:
+    /// NetId = the door's character. Clients run the trap's own method (IronDoors.cs, COOP_LOG 80 U10).</summary>
+    Trap = 11,
 }
 
 /// <summary>One host event about the room's enemies, on the host's timeline.</summary>
@@ -245,6 +248,10 @@ public static class EnemyMessages
                 w.WriteString(e.ActionPath ?? "", 512);
                 w.WriteByte(e.Extra);
                 break;
+            case EnemyEventKind.Trap:
+                w.WriteUInt16(e.NetId);
+                w.WriteByte(e.Extra);
+                break;
         }
     }
 
@@ -314,6 +321,10 @@ public static class EnemyMessages
             case EnemyEventKind.DarkElite:
                 e.NetId = r.ReadUInt16();
                 e.ActionPath = r.ReadString(512);
+                e.Extra = r.ReadByte();
+                return e;
+            case EnemyEventKind.Trap:
+                e.NetId = r.ReadUInt16();
                 e.Extra = r.ReadByte();
                 return e;
             default:

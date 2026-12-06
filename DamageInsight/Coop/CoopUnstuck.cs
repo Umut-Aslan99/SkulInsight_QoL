@@ -103,11 +103,12 @@ internal static class CoopUnstuck
         float now = Time.unscaledTime;
         if (now < _next)
             return repaired != null ? null : Loc.F("You can go to a teammate again in {0} s.", Mathf.CeilToInt(_next - now));
+        string wall = CoopTrace.WallNear(player); // before the move: what the player was caught in (A4)
         var target = ToTeammate(player);
         if (target == null)
             return repaired != null ? null : Loc.T("No teammate in this room.");
         _next = now + CooldownSeconds;
-        CoopTrace.Write("unstuck", CoopWorld.CurrentRoom(), what: CoopTrace.NameOf(target));
+        CoopTrace.Write("unstuck", CoopWorld.CurrentRoom(), what: CoopTrace.NameOf(target) + ", wall: " + wall);
         return null;
     }
 
@@ -191,11 +192,12 @@ internal static class CoopUnstuck
             return;
         _times = 0;
         _insideSince = -1f;
+        string wall = CoopTrace.WallNear(player); // before the move (A4)
         var target = ToTeammate(player);
         if (target == null)
             return;
         _next = now + CooldownSeconds;
-        CoopTrace.Write("unstuck-auto", CoopWorld.CurrentRoom(), what: CoopTrace.NameOf(target), amount: lasted);
+        CoopTrace.Write("unstuck-auto", CoopWorld.CurrentRoom(), what: CoopTrace.NameOf(target) + ", wall: " + wall, amount: lasted);
         Plugin.Log.LogWarning("[Coop] unstuck: stuck inside the terrain (" + lasted.ToString("0.0") +
                               " s, the game's fix didn't help): moved to the teammate");
         Notice.Show("unstuck", Loc.T("You were stuck inside a wall: you are with your teammate now."), 4f);

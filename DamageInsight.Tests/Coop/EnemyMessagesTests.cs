@@ -45,6 +45,7 @@ public class EnemyMessagesTests
     [InlineData(EnemyEventKind.Summon)]
     [InlineData(EnemyEventKind.Target)]
     [InlineData(EnemyEventKind.DarkElite)]
+    [InlineData(EnemyEventKind.Trap)]
     public void Every_event_kind_round_trips(EnemyEventKind kind)
     {
         var e = new EnemyEvent { Kind = kind, NetId = 33, Wave = 4, ActionPath = "AI/Attack/Slash", MotionIndex = 1, Speed = 0.8f, TargetSlot = 1, Extra = 2, Seq = 513, X = -3.5f, Y = 12.25f };
@@ -72,8 +73,8 @@ public class EnemyMessagesTests
         }
         if (kind is EnemyEventKind.Target or EnemyEventKind.Died) // Died: the slot of the player whose hit killed it
             Assert.Equal(1, read.TargetSlot);
-        if (kind is EnemyEventKind.Behaviour or EnemyEventKind.Phase or EnemyEventKind.Call or EnemyEventKind.Summon)
-            Assert.Equal(2, read.Extra);
+        if (kind is EnemyEventKind.Behaviour or EnemyEventKind.Phase or EnemyEventKind.Call or EnemyEventKind.Summon or EnemyEventKind.Trap)
+            Assert.Equal(2, read.Extra); // Trap: 1 closed, 0 opened (any byte round-trips)
         if (kind == EnemyEventKind.DarkElite) // the abilities' names, the Dark Mirror level
         {
             Assert.Equal("AI/Attack/Slash", read.ActionPath);

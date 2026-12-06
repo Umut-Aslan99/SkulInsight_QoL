@@ -398,6 +398,24 @@ public static class SettingsCatalog
             Label = Loc.N("Door vote time"), Min = 3, Max = 60, Step = 1, Unit = Unit.Seconds, Hidden = true,
             Help = Loc.N("Co-op, when you host: how long the others have to pick a door after the first player picked one. Then the picks made so far decide."),
         },
+        ["Coop/DoorVoteTakeBack"] = new Spec
+        {
+            Label = Loc.N("Take a door pick back"), Hidden = true,
+            Help = Loc.N("Co-op: press the door you picked again to take your pick back. When nobody has a pick left, the countdown stops."),
+        },
+        ["Coop/OwnOutline"] = new Spec { Label = Loc.N("Your outline"), Help = Loc.N("Co-op: with teammates around, your own character gets a thick outline in your marker colour, so you find yourself among them.") },
+        ["Coop/OwnArrow"] = new Spec { Label = Loc.N("Arrow over you"), Help = Loc.N("Co-op: with teammates around, an arrow over your own character's head follows you, in your marker colour.") },
+        ["Coop/OwnColor"] = new Spec { Label = Loc.N("Your marker colour"), Help = Loc.N("Co-op: the colour of your own outline and arrow. Party colour = the colour your teammates see on your name.") },
+        ["Coop/ExitVote"] = new Spec
+        {
+            Label = Loc.N("Leaving is a vote"), Hidden = true,
+            Help = Loc.N("Co-op: in a room without doors (the Dark Mirror's Lands Between), choosing Exit at the Ghost is a vote like a door: the party leaves when everyone chose it, or when the door vote's time is up."),
+        },
+        ["Coop/SceneWaitsForRewards"] = new Spec
+        {
+            Label = Loc.N("Scenes wait for rewards"), Hidden = true,
+            Help = Loc.N("Co-op, when you host: a scene that takes everyone on (like King Alexander's entrance) waits until every player has taken the reward lying in the room, at most as long as the reward wait."),
+        },
         ["Coop/Balance"] = new Spec { Hidden = true }, // a table as text; a page of its own comes with the Co-op settings page
         ["Damage Numbers/TeammatesOnScreen"] = new Spec
         {
@@ -568,6 +586,16 @@ public static class SettingsCatalog
         {
             Label = Loc.N("Time to come back"), Min = 0, Max = 600, Step = 10, Unit = Unit.Seconds, Hidden = true,
             Help = Loc.N("Co-op: how long a player who lost the connection may come back to the run. Their game tries to join again meanwhile; after that each game plays on alone."),
+        },
+        ["General/FreezeStack"] = new Spec
+        {
+            Label = Loc.N("Where a freeze stood"), Hidden = true,
+            Help = Loc.N("When the game stops for a while (a freeze), the session report also says where the game stood: the names of the code it was in. To read it, the game is paused for a moment."),
+        },
+        ["Coop/RejoinAfterCrash"] = new Spec
+        {
+            Label = Loc.N("Rejoin after a crash"), Hidden = true,
+            Help = Loc.N("Co-op: after a crash or a lost connection, a player may come back into the run until it ends: continue the saved run from the title screen, then press Rejoin the run in the Co-op window. The host's setting decides."),
         },
         ["Coop/RetrySeconds"] = new Spec
         {
@@ -868,6 +896,19 @@ public static class SettingsCatalog
                 "Game" => Loc.T("The game's orb"),
                 "Plus" => Loc.T("Green plus"),
                 _ => Loc.T("Portable Potion"),
+            };
+        }
+        else if (def.Section == "Coop" && def.Key == "OwnColor")
+        {
+            foreach (var v in new[] { "Green", "White", "Cyan", "Yellow", "Player" })
+                item.Steps.Add(v);
+            item.Formatter = v => (string)v switch
+            {
+                "White" => Loc.T("White"),
+                "Cyan" => Loc.T("Cyan"),
+                "Yellow" => Loc.T("Yellow"),
+                "Player" => Loc.T("Party colour"),
+                _ => Loc.T("Bright green"),
             };
         }
         else if (type == typeof(string) && entry.Description?.AcceptableValues is AcceptableValueList<string> list)

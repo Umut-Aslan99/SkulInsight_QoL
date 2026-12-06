@@ -15,6 +15,38 @@ public class TeammateEventTests
     }
 
     [Fact]
+    public void A_build_round_trips_and_a_flickering_stat_is_the_same_build()
+    {
+        var build = new TeammateBuild();
+        build.Dark.Add("Upgrade_Frenzy");
+        build.Inscriptions.Add((7, 4, false));
+        build.Inscriptions.Add((300, 2, true));
+        build.Stats[0] = 150f;
+        build.Stats[TeammateBuild.SkullMax] = 23.5f;
+        var read = RoundTrip(TeammateEvent.ForBuild(build), 3, out _);
+        Assert.Equal(TeammateEventKind.Build, read.Kind);
+        Assert.Equal(new[] { "Upgrade_Frenzy" }, read.Build.Dark);
+        Assert.Equal(new[] { (7, 4, false), (300, 2, true) }, read.Build.Inscriptions);
+        Assert.Equal(150f, read.Build.Stats[0]);
+        Assert.Equal(23.5f, read.Build.Stats[TeammateBuild.SkullMax]);
+        Assert.True(read.Build.Equals(build));
+
+        var flicker = TeammateBuild.Read(new NetReader(Written(build)));
+        flicker.Stats[0] = 150.0001f; // within a thousandth: not sent again
+        Assert.True(flicker.Equals(build));
+        flicker.Stats[0] = 151f;
+        Assert.False(flicker.Equals(build));
+        Assert.False(new TeammateBuild().Equals(build));
+    }
+
+    private static System.ArraySegment<byte> Written(TeammateBuild build)
+    {
+        var w = new NetWriter();
+        build.Write(w);
+        return w.ToSegment();
+    }
+
+    [Fact]
     public void A_motion_event_round_trips()
     {
         var read = RoundTrip(TeammateEvent.ForMotion("Weapons/WereWolf_3/Equipped/Skill/Leap", 2, 1.25f), 77.5, out double time);

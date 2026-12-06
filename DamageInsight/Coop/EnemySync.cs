@@ -53,6 +53,7 @@ internal sealed partial class EnemySync
     private readonly Dictionary<ushort, SnapshotBuffer<EnemyState>> _buffers = new();
     private readonly TimedEvents<EnemyEvent> _events = new();
     private readonly Dictionary<ushort, double> _higherSince = new();
+    private readonly HashSet<ushort> _maxRaised = new(); // enemies whose maximum took the host's (traced once each)
     private readonly HashSet<Character> _puppets = new();
     private readonly Dictionary<Character, EnemyWave> _waveOf = new(); // a wave enemy's wave (activation rule)
     private readonly Dictionary<ushort, double> _shownSince = new();    // host shows it, off here, wave waits: since
@@ -140,6 +141,7 @@ internal sealed partial class EnemySync
 
     public void Tick(double now)
     {
+        HideStrays();
         if (_unsyncedLater.Count > 0)
             CheckUnsyncedLater();
         var map = Map.Instance;
@@ -180,7 +182,55 @@ internal sealed partial class EnemySync
             Draw(now);
             PuppetAim.Update();
             StrayTrees(now);
+            DeadStillActive(now);
         }
+    }
+
+    /// <summary>Client: when the host's death was applied here (client time).</summary>
+    private readonly Dictionary<ushort, double> _diedHereAt = new();
+    private double _nextDeadLook;
+
+    /// <summary>
+    /// Client: an enemy the host says is dead that is still switched on here 4 s later goes off (back to its pool when
+    /// it has one). The Pope's platform tentacles died here as the host said, yet stayed on and kept attacking with
+    /// their own trap logic, unhurt by every hit (the host: "not active"), and one came along into the next map
+    /// (pooled objects outlive the map): Umut 2026-12-05, COOP_LOG 79 U5 / U6 (also U4 / U12, killed enemies still
+    /// shown). Bosses and adventurers keep their own death scenes.
+    /// </summary>
+    private void DeadStillActive(double now)
+    {
+        if (now < _nextDeadLook || _diedHereAt.Count == 0)
+            return;
+        _nextDeadLook = now + 1;
+        List<ushort> done = null;
+        foreach (var pair in _diedHereAt)
+        {
+            if (now - pair.Value < 4)
+                continue;
+            (done ??= new List<ushort>()).Add(pair.Key);
+            if (!_hostDead.ContainsKey(pair.Key))
+                continue; // the host showed it alive again meanwhile
+            var enemy = EnemyOf(pair.Key);
+            if (enemy == null || !enemy.gameObject.activeInHierarchy
+                || enemy.type is Character.Type.Boss or Character.Type.Adventurer)
+                continue;
+            try
+            {
+                var monster = enemy.GetComponent<Characters.Monsters.Monster>();
+                if (monster != null && monster.poolObject != null)
+                    monster.Despawn();
+                else
+                    enemy.gameObject.SetActive(false);
+                CoopTrace.Write("dead-switched-off", _room, pair.Key, CoopTrace.NameOf(enemy), monster != null ? "pooled" : "off");
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogWarning("[Coop] a dead enemy stays on: " + e.Message);
+            }
+        }
+        if (done != null)
+            foreach (var id in done)
+                _diedHereAt.Remove(id);
     }
 
     private double _nextTreeLook;
@@ -408,6 +458,16 @@ internal sealed partial class EnemySync
                     _lifeOnly.Add(character);
                 CoopTrace.Write("life", _room, lifeId.Value, CoopTrace.NameOf(character));
             }
+        // each enemy kind's maximum health here, once per room, on host and client alike: the run logs compare them
+        // directly (a client held about half the host's for some, COOP_LOG 79 U1 / A4)
+        if (CoopTrace.On)
+        {
+            var maxTraced = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var pair in _ids)
+                if (pair.Key != null && pair.Key.health != null && maxTraced.Count < 60 && maxTraced.Add(CoopTrace.NameOf(pair.Key)))
+                    CoopTrace.Write("enemy-max", _room, pair.Value, CoopTrace.NameOf(pair.Key), pair.Key.type.ToString(),
+                        amount: pair.Key.health.maximumHealth);
+        }
         foreach (var pair in _ids)
         {
             var enemy = pair.Key;
@@ -876,7 +936,33 @@ internal sealed partial class EnemySync
     /// mini-bosses (Dark Mirror's SupportingMagician ran on each game by itself). Not trash mobs outside waves (castle
     /// cats, background soldiers that differ per game) and not bosses (their scripts are handled by BossSync).</summary>
     private static bool RunsOutsideWaves(Character c) =>
-        (c.type == Character.Type.Adventurer || c.type == Character.Type.Named || IsBossPart(c)) && c.health != null;
+        (c.type == Character.Type.Adventurer || c.type == Character.Type.Named || IsBossPart(c) || IsChestRecruit(c)
+         || IsSanctuaryPatrol(c)) && c.health != null;
+
+    // REVIEW(fable): U12 per case (COOP_LOG 80 p). Safe only with SanctuarySync: the same room pieces on every game
+    // (step 1) and a shared start that switches the pieces' Objects (and these patrols) on everywhere at once.
+    /// <summary>The Essence Sanctuary's Carleon patrols (in its room pieces, `Room*/Objects/BD_CaerleonPatrol`): host-run
+    /// like an adventurer, one patrol for everyone (before: each game's own, set off by a teammate's copy).</summary>
+    internal static bool IsSanctuaryPatrol(Character c) =>
+        c.type == Character.Type.TrashMob && c.GetComponentInParent<Level.EssenceSanctuary.Area>() != null;
+
+    // REVIEW(fable): U12 per case (COOP_LOG 80 j). Bound by its path like an adventurer; safe only because its
+    // switch-on is shared: the chest's opening is a shared story scene (trace: scene-asked-for / scene-sent
+    // ".../Spawn - Recruit (1)/Interaction#0"), so every game switches the same recruit on at once.
+    /// <summary>
+    /// Dangerous Chests' recruit: a Carleon recruit off in the chest's reward (`Spawn - Recruit (N)/Configs/Reward/
+    /// CarleonRecruit`) until the chest opens. Before, each game fought its own copy: every client hit on it was
+    /// refused ("hit something the host doesn't share", 0.18.0 runs of 2026-12-06). Now the host runs it.
+    /// </summary>
+    internal static bool IsChestRecruit(Character c)
+    {
+        if (c.type != Character.Type.TrashMob)
+            return false;
+        for (var t = c.transform.parent; t != null; t = t.parent)
+            if (t.name.StartsWith("Spawn - Recruit", StringComparison.Ordinal))
+                return true;
+        return false;
+    }
 
     /// <summary>King Alexander's giant (dm6) is three boss characters placed outside the waves: `EmperorBody`,
     /// `EmperorHand(Left)`, `EmperorHand(Right)` (and `EmperorBody_Phase3`). Without an id each game ran its own:
@@ -918,6 +1004,8 @@ internal sealed partial class EnemySync
         _buffers.Clear();
         _events.Clear();
         _higherSince.Clear();
+        _maxRaised.Clear();
+        _diedHereAt.Clear();
         foreach (var pair in _replays)
             if (pair.Value.runner != null && pair.Value.routine != null)
             {
@@ -1332,6 +1420,8 @@ internal sealed partial class EnemySync
                 CoopTrace.Write("activate-refused", _room, id, CoopTrace.NameOf(enemy), "the host said it died");
             return false;
         }
+        if (IsDoorWaitingForTrap(id, enemy))
+            return false; // an iron door: on with its trap only (IronDoors.cs, COOP_LOG 80 U10)
         if (!fromMove && _waveOf.TryGetValue(enemy, out var wave) && wave != null && wave.state == Wave.State.Waiting)
         {
             if (!_shownSince.TryGetValue(id, out double since))
@@ -1343,6 +1433,10 @@ internal sealed partial class EnemySync
         for (var t = enemy.transform; t != null && t != stop; t = t.parent)
             if (!t.gameObject.activeSelf)
                 t.gameObject.SetActive(true);
+        // a pooled enemy the host used again (the Pope's platform tentacles) still had its old death here: the game's
+        // Kill() does nothing to a dead health, so the host's next death never landed (COOP_LOG 79 U5)
+        if (enemy.health != null && enemy.health.dead)
+            enemy.health.Revive();
         bool active = enemy.gameObject.activeInHierarchy;
         CoopTrace.Write(active ? "activated" : "activate-failed", _room, id, CoopTrace.NameOf(enemy));
         return active;
@@ -2104,6 +2198,17 @@ internal sealed partial class EnemySync
     /// taken once it stayed higher for a second.</summary>
     private void SyncHealth(ushort id, Character enemy, float hostHealth, double now)
     {
+        // The host's enemy can have more health than this game's copy can hold (some enemies came with about half,
+        // Executioner, Gold Mane Cavalry, Sentinel: a bonus this game lacks). Only the current health is sent, so the
+        // copy showed its own lower maximum and every own hit "healed" back a second later (Umut 2026-12-05: 8000
+        // there, 4000 here; COOP_LOG 79 U1). The host's number is at least the maximum here.
+        double max = enemy.health.maximumHealth;
+        if (hostHealth > max + 0.5)
+        {
+            enemy.health.SetMaximumHealth(hostHealth);
+            if (_maxRaised.Add(id))
+                CoopTrace.Write("max-raised", _room, id, CoopTrace.NameOf(enemy), $"{max:0} -> {hostHealth:0}");
+        }
         double current = enemy.health.currentHealth;
         if (hostHealth < current - 0.5)
         {
@@ -2234,8 +2339,12 @@ internal sealed partial class EnemySync
                 case EnemyEventKind.DarkElite:
                     PlayDarkElite(e);
                     break;
+                case EnemyEventKind.Trap:
+                    PlayTrap(e);
+                    break;
                 case EnemyEventKind.Died:
                     _hostDead[e.NetId] = _lastRender; // events are played at their host time (Draw)
+                    _diedHereAt[e.NetId] = Now; // DeadStillActive looks again in 4 s
                     _buffers.Remove(e.NetId);
                     _shownSince.Remove(e.NetId);
                     var dying = EnemyOf(e.NetId);

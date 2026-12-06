@@ -241,4 +241,51 @@ public class DoorVoteTests
         Assert.Equal(0, vote.Result.Door);
         Assert.False(vote.Result.TimedOut);
     }
+
+    [Fact]
+    public void The_last_pick_taken_back_stops_the_countdown_and_the_next_pick_starts_a_full_one()
+    {
+        // Umut's U11 (2026-12-05): a teammate who isn't ready takes the pick back and the timer stops.
+        var vote = Vote(Party(2));
+        vote.Vote(0, 1, 0);
+        Assert.Equal(10, vote.SecondsLeft(0));
+        vote.Withdraw(0, 4);
+        Assert.Equal(-1, vote.SecondsLeft(4));
+        Assert.False(vote.Update(30));
+        Assert.False(vote.IsResolved);
+        vote.Vote(1, 0, 40);
+        Assert.Equal(10, vote.SecondsLeft(40));
+        Assert.False(vote.Update(49.9));
+        Assert.True(vote.Update(50));
+        Assert.Equal(0, vote.Result.Door);
+        Assert.True(vote.Result.TimedOut);
+    }
+
+    [Fact]
+    public void A_pick_taken_back_while_another_stands_keeps_the_countdown()
+    {
+        var vote = Vote(Party(3));
+        vote.Vote(0, 1, 0);
+        vote.Vote(1, 0, 2);
+        vote.Withdraw(1, 3);
+        Assert.Equal(7, vote.SecondsLeft(3));
+        Assert.True(vote.Update(10));
+        Assert.Equal(1, vote.Result.Door);
+    }
+
+    [Fact]
+    public void A_pick_that_counts_again_after_a_revive_restarts_the_countdown()
+    {
+        var party = Party(2);
+        var vote = Vote(party);
+        vote.Vote(0, 1, 0);
+        party.SetDown(0, true);
+        Assert.False(vote.Update(1));
+        Assert.Equal(-1, vote.SecondsLeft(1));
+        party.SetDown(0, false);
+        Assert.False(vote.Update(20));
+        Assert.Equal(10, vote.SecondsLeft(20));
+        Assert.True(vote.Update(30));
+        Assert.Equal(1, vote.Result.Door);
+    }
 }

@@ -29,6 +29,7 @@ public static class PixelIcons
         ['e'] = new Color32(0x14, 0x5C, 0x2C, 0xFF), // dark green (the heal plus's outline)
         ['E'] = new Color32(0x3D, 0xDC, 0x6E, 0xFF), // green
         ['l'] = new Color32(0xB8, 0xFF, 0xC8, 0xFF), // light green
+        ['W'] = new Color32(0xFF, 0xFF, 0xFF, 0xFF), // pure white (an icon tinted by its Image colour)
     };
 
     private static readonly Dictionary<string, string[]> Patterns = new()
@@ -60,6 +61,21 @@ public static class PixelIcons
             ".wwg...gww.",
             "wwg.....gww",
             "ww.......ww",
+        },
+        // white with an ink border: the Image's colour tints it (the arrow over this game's own character)
+        ["arrow"] = new[]
+        {
+            "..kkkkkkk..",
+            "..kWWWWWk..",
+            "..kWWWWWk..",
+            "..kWWWWWk..",
+            "kkkWWWWWkkk",
+            "kWWWWWWWWWk",
+            ".kWWWWWWWk.",
+            "..kWWWWWk..",
+            "...kWWWk...",
+            "....kWk....",
+            ".....k.....",
         },
         ["flag"] = new[]
         {

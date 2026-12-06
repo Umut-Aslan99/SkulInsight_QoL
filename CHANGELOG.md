@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.18.1 (co-op together: one state for everyone, teammates' builds, rejoin after a crash)
+
+Co-op fixes:
+- **Chapter 3's sticky subjects:** when one split, a teammate who doesn't host saw no halves at all, and their game
+  logged an error every frame, which could cost frames in the lab. The halves show up again, the same as the host's,
+  without the extra copies of 0.17. The lab tubes' escaped subjects and the servants were affected the same way.
+- **Run logs in two halves:** when a teammate's game entered a run a moment on its own and was then moved into the
+  host's, its run log kept its own key, so the two players' logs of the same run never met on the server.
+- **Shared boss and adventurer kills:** one on-kill effect that failed could stop all your other on-kill effects for
+  that kill (kill-count items could still miss it).
+- **Enemy health on a teammate's screen:** some enemies (Executioner, Gold Mane Cavalry, Sentinel and others) had up
+  to half the host's health on a teammate's game, so their bar seemed to heal back after every hit. They now take the
+  host's numbers.
+- **The Pope's tentacles:** after the fight a teammate could keep tentacles that couldn't be hurt and kept attacking,
+  sometimes into the next room. Enemies the host has killed now disappear on every game.
+- **The bouncy mushroom cap (Giant Mushroom Ent):** when the host jumped on it, a teammate's character bounced
+  too, wherever they stood. Now only a player standing on the cap bounces.
+- **Invisible walls in Dark Mirror chapter 4:** the cage doors of a chapter 4 room could stay as invisible walls
+  on a teammate's game (some needed F6 to get past). The host now opens and closes the cage doors for everyone.
+- **The dark ability shop (the Watch Fire):** only the host could open it. Every player now opens their own and
+  picks their own abilities.
+- **Dangerous Chests' recruit:** the Carleon recruit from a chest was a different one on each game, and a
+  teammate's hits on it didn't count. The host now runs it for everyone.
+
+New in co-op:
+- **Where am I:** with teammates around, your own character has a thick outline and a little arrow bobbing over
+  its head, in a bright colour (settings: Your outline, Arrow over you, Your marker colour: bright green, white,
+  cyan, yellow or your party colour).
+- **Teammates' builds in the Codex:** the You page names everyone in the party at the top; pick a teammate to see
+  their skulls, quintessence, dark abilities, items, inscriptions and stats, with your own value beside each stat.
+- **Match history:** a co-op run's Party tab shows every player's whole build with icons (all items too).
+- **Leaving the Lands Between is a vote:** choosing Exit at the Ghost works like a door vote, so nobody is pulled
+  out of the dark ability shop (setting: Leaving is a vote).
+- **The Essence Sanctuary together:** every player gets the same floors (no more walking through walls), one
+  player's "yes" to the boy starts it for everyone, every machine pressed counts for all, the patrols are the same
+  for everyone, and everyone's altar opens with its quintessence.
+- **Cages close for everyone:** in Dark Mirror chapter 4 a cage closes on every game when any player walks in.
+- **Rejoin the run after a crash:** if your game crashed (or lost the host) during a run, start Skul again, continue
+  your saved run from the title screen and press **Rejoin the run** in the Co-op window: you are back in the host's
+  run with the gear your save had. The host keeps your place until their run ends (setting: Rejoin after a crash).
+- **Take a door vote back:** press your door again while the countdown runs to take your vote back; with no votes
+  left the countdown stops (setting: Take a door pick back).
+- **Rewards before a shared scene:** after the Dark Skul, King Alexander's entrance waits until every player has
+  picked their bone fragment from the pit (at most the reward wait), with a note on screen of who it waits for
+  (setting: Scenes wait for rewards).
+
 ## 0.18.0 (social co-op; holds 0.17.4 below)
 
 New in co-op:

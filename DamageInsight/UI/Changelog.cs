@@ -17,6 +17,14 @@ public static class Changelog
     /// <summary>The versions and their highlights (English keys, translated here), newest first.</summary>
     public static List<(string version, string[] lines)> Versions() => new()
     {
+        ("0.18.1", new[]
+        {
+            Loc.T("Find yourself: with teammates around, your character has a thick outline and an arrow over its head (colour in the settings)."),
+            Loc.T("Codex, You page: pick a teammate's name to see their skulls, items, inscriptions and stats beside yours. A co-op run's Party tab shows everyone's whole build."),
+            Loc.T("Rejoin the run after a crash: continue your saved run from the title screen, then Co-op window (F3), Rejoin the run."),
+            Loc.T("Together: the Essence Sanctuary, chapter 4's cages, leaving the Lands Between (a vote) and the reward after the Dark Skul now work the same for everyone; everyone opens their own dark ability shop."),
+            Loc.T("Also inside: take a door vote back, fixes from your run logs (enemy health, the Pope's tentacles, sticky subjects, the mushroom bounce) and better freeze reports."),
+        }),
         ("0.18.0", new[]
         {
             Loc.T("Co-op chat: press Y during play, type, Enter sends (60 characters a line). Every script works, also Chinese, Japanese and Korean."),

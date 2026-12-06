@@ -10,6 +10,12 @@ side if you use them, and only goes online if you turn on the daily run or the o
 the **rewards** (0.15): optional, on by default, and one switch at the top of the settings turns them off. Every
 feature can be switched off in the game: pause (Esc) → **SkulInsight QoL**.
 
+> **Version 0.18.1: co-op together.** An **outline and an arrow** show your own character among your teammates; the
+> Codex shows **your teammates' builds** (skulls, items, inscriptions, stats beside yours) and every player's whole
+> build in the match history; **rejoin the run after a crash**; the **Essence Sanctuary**, chapter 4's cages, leaving
+> the Lands Between (a **vote**) and the reward after the Dark Skul now work the same for everyone; fixes from your run
+> logs.
+>
 > **Version 0.18: social co-op.** A **chat** during play (**Y**), a **sticker wheel** (hold **T**) with stickers above your
 > head, **add a teammate as a Steam friend** (with a matchmaking partner only once you both agree), **hearts** for
 > good matchmaking partners, **mute / block**, and a search strip so the Co-op window can stay closed while you

@@ -64,6 +64,22 @@ internal static class CoopTrace
         }
     }
 
+    // The last rows (without the once-a-second positions): the freeze watch, on its own thread while the game stands
+    // still, writes them into the session report: what the game did just before it hung (COOP_LOG 79 A3, Umut's freeze
+    // 2 s after a down showed only "game code in the frame's updates").
+    private static readonly string[] Recent = new string[30];
+    private static int _recentNext;
+
+    /// <summary>The last trace rows, oldest first (empty without a trace).</summary>
+    public static string[] RecentRows()
+    {
+        int n = Math.Min(_recentNext, Recent.Length);
+        var rows = new string[n];
+        for (int i = 0; i < n; i++)
+            rows[i] = Recent[(_recentNext - n + i) % Recent.Length] ?? "";
+        return rows;
+    }
+
     /// <summary>One event. <paramref name="kind"/> says what happened; the rest is optional detail.</summary>
     public static void Write(string kind, uint room = 0, int id = -1, string name = null, string what = null,
         double amount = double.NaN, double before = double.NaN, double after = double.NaN, int slot = -1)
@@ -89,7 +105,13 @@ internal static class CoopTrace
             if (slot >= 0)
                 Line.Append(",\"slot\":").Append(slot);
             Line.Append('}');
-            _file.WriteLine(Line.ToString());
+            string row = Line.ToString();
+            _file.WriteLine(row);
+            if (kind != "pos" && kind != "teammate-move" && kind != "enemy-pos")
+            {
+                Recent[_recentNext % Recent.Length] = row;
+                _recentNext++;
+            }
             _bytes += Line.Length + 2;
             if (_capped && _bytes >= MaxBytes)
             {
@@ -210,6 +232,45 @@ internal static class CoopTrace
     /// writes commas).</summary>
     public static string Spot(UnityEngine.Vector2 at) =>
         "x " + at.x.ToString("0.#", CultureInfo.InvariantCulture) + " y " + at.y.ToString("0.#", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// The terrain a character is in or next to, for the stuck rows (SPECS_NEXT A4, COOP_LOG 80 h): the nearest
+    /// collider of its own terrain mask within 1 unit, "object &lt; parent" (+ " trigger" / " off" when so), or "none".
+    /// U10's invisible gate was an iron door's block collider: a row like this names it at once.
+    /// </summary>
+    public static string WallNear(Characters.Character c)
+    {
+        try
+        {
+            var controller = c != null ? c.movement?.controller : null;
+            if (controller == null)
+                return "";
+            var box = controller.GetComponent<UnityEngine.Collider2D>();
+            UnityEngine.Vector2 at = box != null ? (UnityEngine.Vector2)box.bounds.center : (UnityEngine.Vector2)c.transform.position;
+            UnityEngine.Collider2D best = null;
+            float bestDistance = float.MaxValue;
+            foreach (var hit in UnityEngine.Physics2D.OverlapCircleAll(at, 1f, controller.terrainMask))
+            {
+                if (hit == null)
+                    continue;
+                float distance = (hit.ClosestPoint(at) - at).sqrMagnitude;
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    best = hit;
+                }
+            }
+            if (best == null)
+                return "none";
+            var t = best.transform;
+            return t.name + (t.parent != null ? " < " + t.parent.name : "") + (best.isTrigger ? " trigger" : "")
+                   + (best.enabled ? "" : " off");
+        }
+        catch (Exception)
+        {
+            return "";
+        }
+    }
 
     /// <summary>A character's name for the trace: the Codex/combat-log name and its object name.</summary>
     public static string NameOf(Characters.Character c) =>

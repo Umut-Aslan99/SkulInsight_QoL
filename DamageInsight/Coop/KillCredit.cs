@@ -139,15 +139,31 @@ internal sealed partial class EnemySync
             return;
         var hit = Damage.CreateKillDamage(me, enemy);
         CoopTrace.Write("kill-shared", _room, id, CoopTrace.NameOf(enemy), enemy.type.ToString(), slot: _session.LocalSlot);
-        try
-        {
-            me.onKilled?.Invoke(target, ref hit);
-        }
-        catch (Exception e)
-        {
-            Plugin.Log.LogError("[Coop] an on-kill effect failed for the shared kill of " + CoopTrace.NameOf(enemy) + ": " + e);
-        }
+        var handlers = me.onKilled;
+        if (handlers == null)
+            return;
+        // One by one: the game's kill damage has MotionType.None (the enum's last value) and some abilities' serialized
+        // motion lists are shorter (OnKilled.OnCharacterKilled: IndexOutOfRange in EnumArray, 3 shared kills on 0.18.0).
+        // Invoked as one, that first throw skipped every later on-kill effect of the kill (COOP_LOG 79 F4).
+        int failed = 0;
+        string firstFailure = null;
+        var list = handlers.GetInvocationList();
+        foreach (var one in list)
+            try
+            {
+                ((Character.OnKilledDelegate)one).Invoke(target, ref hit);
+            }
+            catch (Exception e)
+            {
+                failed++;
+                firstFailure ??= e.GetType().Name + " in " + (one.Target?.GetType().FullName ?? one.Method.DeclaringType?.FullName);
+            }
+        if (failed > 0 && s_sharedKillFailuresLogged++ < 5)
+            Plugin.Log.LogWarning($"[Coop] {failed} of {list.Length} on-kill effects failed for the shared kill of "
+                + CoopTrace.NameOf(enemy) + " (the others ran): " + firstFailure);
     }
+
+    private static int s_sharedKillFailuresLogged;
 
     /// <summary>For the test trace: the book counted a kill (host: in the killing hit; client: by the host's word).</summary>
     private void OnKillCounted(Character enemy)

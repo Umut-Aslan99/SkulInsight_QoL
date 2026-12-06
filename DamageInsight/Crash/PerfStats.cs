@@ -131,18 +131,53 @@ public sealed class PerfStats
         _ => "the game was starting",
     };
 
-    /// <summary>Whose code held the game, from what the watch saw (plain logic, tested).</summary>
-    public static SessionReport.Verdict FreezeVerdict(string modCode, string phase, string state)
+    /// <summary>Whose code held the game, from what the watch saw (plain logic, tested). <paramref name="stackOwner"/>:
+    /// the innermost script method of the main thread's stack (<see cref="StackOwner"/>), "" when none was read.</summary>
+    public static SessionReport.Verdict FreezeVerdict(string modCode, string phase, string state, string stackOwner = "")
     {
         bool typing = state != null && state.Contains("a text box has the keyboard");
         bool ime = state != null && state.Contains("input method (IME) is composing");
         if (!string.IsNullOrEmpty(modCode))
             return new SessionReport.Verdict(Blame.Mod, $"LIKELY SKULINSIGHT: the game stood still while SkulInsight's own code ran ({modCode}).");
+        if (stackOwner != null && stackOwner.StartsWith("DamageInsight.", StringComparison.Ordinal))
+            return new SessionReport.Verdict(Blame.Mod, $"LIKELY SKULINSIGHT: the game's main thread stood in SkulInsight's code ({stackOwner}, from its stack).");
         string where = Phase(phase);
         string extra = ime ? " An input method (IME) was composing text in a SkulInsight text box: Windows' input methods are known to hang some full-screen games; windowed mode or the previous version of the Microsoft IME may avoid it."
             : typing ? " A SkulInsight text box had the keyboard."
             : "";
-        return new SessionReport.Verdict(Blame.Game, $"NOT SKULINSIGHT'S CODE: the game stood still in {where}; none of SkulInsight's code was running.{extra}");
+        string stack = string.IsNullOrEmpty(stackOwner) ? "" : $" The innermost script method on its stack: {stackOwner}.";
+        return new SessionReport.Verdict(Blame.Game, $"NOT SKULINSIGHT'S CODE: the game stood still in {where}; none of SkulInsight's code was running.{extra}{stack}");
+    }
+
+    private static readonly string[] EngineFrames = { "System.", "Mono.", "UnityEngine.", "Unity.", "BepInEx.", "HarmonyLib.", "MonoMod." };
+
+    /// <summary>
+    /// The innermost script method of a stack scan (<see cref="MainThreadStack"/>: one frame a line, innermost first):
+    /// native lines ("x.dll+0x..", "0x..") and runtime / engine / loader methods are passed over, a Harmony patch's
+    /// dynamic method counts as the method it stands for. "" when there is none.
+    /// </summary>
+    public static string StackOwner(string stack)
+    {
+        if (string.IsNullOrEmpty(stack))
+            return "";
+        foreach (string raw in stack.Split('\n'))
+        {
+            string line = raw.Trim();
+            if (line.StartsWith("at ", StringComparison.Ordinal))
+                line = line.Substring(3);
+            const string Dynamic = "(wrapper dynamic-method) ";
+            if (line.StartsWith(Dynamic, StringComparison.Ordinal))
+                line = line.Substring(Dynamic.Length);
+            if (line.Length == 0 || line.StartsWith("(", StringComparison.Ordinal) || line.StartsWith("0x", StringComparison.Ordinal)
+                || line.StartsWith("...", StringComparison.Ordinal) || line.Contains(".dll+0x") || line.Contains(".exe+0x"))
+                continue;
+            bool engine = false;
+            foreach (string prefix in EngineFrames)
+                engine |= line.StartsWith(prefix, StringComparison.Ordinal);
+            if (!engine)
+                return line;
+        }
+        return "";
     }
 
     private static string Time(double seconds)

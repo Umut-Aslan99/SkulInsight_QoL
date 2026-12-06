@@ -29,6 +29,25 @@ public sealed class PerfMonitor : MonoBehaviour
     public const double FreezeSeconds = 6;
     private const string FreezeTitle = "the game froze";
 
+    /// <summary>In co-op: the last trace rows before the game stood still (CoopTrace.RecentRows).</summary>
+    private static string LastCoopRows()
+    {
+        try
+        {
+            var rows = Coop.CoopTrace.RecentRows();
+            if (rows.Length == 0)
+                return "";
+            var sb = new System.Text.StringBuilder("\nLast co-op events (trace rows, oldest first):");
+            foreach (string row in rows)
+                sb.Append("\n  ").Append(row.Length > 220 ? row.Substring(0, 220) : row);
+            return sb.ToString();
+        }
+        catch (Exception)
+        {
+            return "";
+        }
+    }
+
     private readonly PerfStats _stats = new();
     private readonly List<(string name, long ticks)> _heavy = new();
     private int _lastGc = -1;
@@ -42,6 +61,9 @@ public sealed class PerfMonitor : MonoBehaviour
     // Written by the game's thread, read by the freeze watch.
     private static long _lastFrame;
     private static volatile bool _focused = true;
+
+    /// <summary>A test copy (launch option test-hang): its window has no focus, the freeze counts anyway.</summary>
+    internal static volatile bool IgnoreFocus;
     private static volatile string _phase = "starting", _state = "";
     private static Thread _watch;
 
@@ -58,6 +80,8 @@ public sealed class PerfMonitor : MonoBehaviour
     {
         Perf.SetMainThread();
         Perf.Enabled = Plugin.PerformanceLog?.Value != false;
+        if (Plugin.FreezeStack?.Value != false)
+            MainThreadStack.Init(); // the main thread's handle, for its stack in a freeze (A3)
         Interlocked.Exchange(ref _lastFrame, Stopwatch.GetTimestamp());
         _minuteEnd = Time.unscaledTime + 60f;
         if (CrashReporter.Report != null)
@@ -99,6 +123,9 @@ public sealed class PerfMonitor : MonoBehaviour
     {
         Interlocked.Exchange(ref _lastFrame, Stopwatch.GetTimestamp());
         _phase = "updates";
+#if DEV
+        TestHang();
+#endif
         bool enabled = Plugin.PerformanceLog?.Value != false;
         Perf.Enabled = enabled;
         long modTicks = Perf.TakeFrame(_heavy);
@@ -204,6 +231,31 @@ public sealed class PerfMonitor : MonoBehaviour
         return string.Join("; ", parts);
     }
 
+#if DEV
+    private float _hangAt = -1f;
+    private bool _hung;
+
+    /// <summary>Launch option test-hang (A3): the main thread sleeps once, 30 s after the castle loaded.</summary>
+    private void TestHang()
+    {
+        int seconds = Coop.Testing.CoopLaunch.Current.TestHangSeconds;
+        if (seconds <= 0 || _hung)
+            return;
+        IgnoreFocus = true;
+        if (_hangAt < 0f)
+        {
+            if (Level.Map.Instance != null)
+                _hangAt = Time.unscaledTime + 30f;
+            return;
+        }
+        if (Time.unscaledTime < _hangAt)
+            return;
+        _hung = true;
+        Plugin.Log.LogWarning($"[Freeze] test hang: the main thread sleeps {seconds} s now (launch option test-hang)");
+        Thread.Sleep(seconds * 1000);
+    }
+#endif
+
     /// <summary>The freeze watch (its own thread): no new frame for a while is written down with what was going on.</summary>
     private static void Watch()
     {
@@ -219,16 +271,18 @@ public sealed class PerfMonitor : MonoBehaviour
                     continue;
                 long last = Interlocked.Read(ref _lastFrame);
                 double gap = (Stopwatch.GetTimestamp() - last) / (double)Stopwatch.Frequency;
-                if (!frozen && gap >= FreezeSeconds && _focused)
+                if (!frozen && gap >= FreezeSeconds && (_focused || IgnoreFocus))
                 {
                     frozen = true;
                     frozenAt = last;
-                    var verdict = PerfStats.FreezeVerdict(Perf.Current, _phase, _state);
+                    string stack = Plugin.FreezeStack?.Value != false ? MainThreadStack.Capture(2000) : "";
+                    var verdict = PerfStats.FreezeVerdict(Perf.Current, _phase, _state, PerfStats.StackOwner(stack));
                     report.Incident(FreezeTitle,
                         FormattableString.Invariant($"No new frame for {gap:0} s (the freeze watch looks twice a second).\n") +
                         $"SkulInsight's code running: {(Perf.Current.Length > 0 ? Perf.Current : "none")}; the last part of it that finished: {(Perf.LastFinished.Length > 0 ? Perf.LastFinished : "-")}.\n" +
                         $"Where the frame was: {PerfStats.Phase(_phase)}.\n" +
-                        $"On screen: {(_state.Length > 0 ? _state : "-")}.",
+                        $"On screen: {(_state.Length > 0 ? _state : "-")}." +
+                        (stack.Length > 0 ? "\nThe game's main thread (a stack scan, innermost first):\n" + stack : "") + LastCoopRows(),
                         DateTime.Now.AddSeconds(-gap), verdict);
                 }
                 else if (frozen && last != frozenAt)

@@ -70,13 +70,40 @@ internal sealed partial class EnemySync
             if (pooled != null)
                 pooled.Despawn();
             else
-                UnityEngine.Object.Destroy(character.gameObject); // at the frame's end: the caller's next lines still run
+                sync._straysToHide.Add(character); // switched off at the next tick: the caller's next lines still run
         }
         catch (Exception e)
         {
             Plugin.Log.LogWarning("[Coop] a client-made " + name + " stays: " + e.Message);
         }
         return false;
+    }
+
+    /// <summary>Client-made strays that are not pooled, switched off at the next tick (never destroyed).
+    /// 0.18.0 destroyed them, which broke two things (COOP_LOG 79 F1, 385,484 errors on 34 clients): the sticky
+    /// subjects split by switching on their OWN children (StickySubject_M holds S_0 / S_1 off under "Children", the
+    /// lab tubes and servant prisons likewise), so (1) the parent's CharacterAnimationController, which lists its
+    /// children's animations at Initialize (inactive ones too), set the speed of a destroyed Animator every frame, and
+    /// (2) the host's split, which a client makes from that same child (PrefabNamed finds it through the split
+    /// operation's field), found nothing: summon-not-found 0 on 0.17.3, 444 on 0.18.0, the halves invisible on the
+    /// client. Switched off, the child is again what it was before the split: a template, no animation errors.</summary>
+    private readonly List<Character> _straysToHide = new();
+
+    private void HideStrays()
+    {
+        if (_straysToHide.Count == 0)
+            return;
+        foreach (var stray in _straysToHide)
+            try
+            {
+                if (stray != null && stray.gameObject.activeSelf && !_ids.ContainsKey(stray))
+                    stray.gameObject.SetActive(false);
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogWarning("[Coop] a client-made stray stays on: " + e.Message);
+            }
+        _straysToHide.Clear();
     }
 
     private static bool SafeAttach(Character character, string where)

@@ -50,7 +50,13 @@ public class Plugin : BaseUnityPlugin
     internal static ConfigEntry<string> CoopBalanceMode;
     internal static ConfigEntry<DamageInsight.Crash.RunLogsChoice> CoopBalanceSurvey;
     internal static ConfigEntry<float> CoopDoorVoteSeconds;
+    internal static ConfigEntry<bool> CoopDoorVoteTakeBack;
     internal static ConfigEntry<float> CoopRewardWaitSeconds;
+    internal static ConfigEntry<bool> CoopSceneWaitsForRewards;
+    internal static ConfigEntry<bool> CoopRejoinAfterCrash;
+    internal static ConfigEntry<bool> FreezeStack;
+    internal static ConfigEntry<bool> CoopExitVote, CoopOwnOutline, CoopOwnArrow;
+    internal static ConfigEntry<string> CoopOwnColor;
     internal static ConfigEntry<string> CoopBalanceText;
     internal static ConfigEntry<float> CoopReviveHoldSeconds, CoopReviveHealth, CoopRoomClearHealth;
     internal static ConfigEntry<int> CoopRevivesPerRoom;
@@ -279,9 +285,16 @@ public class Plugin : BaseUnityPlugin
         CoopDoorVoteSeconds = Config.Bind("Coop", "DoorVoteSeconds", 10f, new ConfigDescription(
             "Co-op, when you host: how long the others have to pick a door after the first player picked one. Then the picks made so far decide.",
             new AcceptableValueRange<float>(3f, 60f)));
+        CoopDoorVoteTakeBack = Config.Bind("Coop", "DoorVoteTakeBack", true, "Co-op: press the door you picked again to take your pick back. When nobody has a pick left, the countdown stops.");
         CoopRewardWaitSeconds = Config.Bind("Coop", "RewardWaitSeconds", 60f, new ConfigDescription(
             "Co-op, when you host: how long the door vote waits for everyone to take their room reward. Picks made meanwhile count when the wait ends.",
             new AcceptableValueRange<float>(0f, 180f)));
+        CoopOwnOutline = Config.Bind("Coop", "OwnOutline", true, "Co-op: with teammates around, your own character gets a thick outline in your marker colour, so you find yourself among them.");
+        CoopOwnArrow = Config.Bind("Coop", "OwnArrow", true, "Co-op: with teammates around, an arrow over your own character's head follows you, in your marker colour.");
+        CoopOwnColor = Config.Bind("Coop", "OwnColor", "Green", new ConfigDescription("Co-op: the colour of your own outline and arrow. Party colour = the colour your teammates see on your name.",
+            new AcceptableValueList<string>("Green", "White", "Cyan", "Yellow", "Player")));
+        CoopExitVote = Config.Bind("Coop", "ExitVote", true, "Co-op: in a room without doors (the Dark Mirror's Lands Between), choosing Exit at the Ghost is a vote like a door: the party leaves when everyone chose it, or when the door vote's time is up.");
+        CoopSceneWaitsForRewards = Config.Bind("Coop", "SceneWaitsForRewards", true, "Co-op, when you host: a scene that takes everyone on (like King Alexander's entrance) waits until every player has taken the reward lying in the room, at most as long as the reward wait.");
         CoopBalanceText = Config.Bind("Coop", "Balance", new DamageInsight.Coop.Rules.BalanceSettings().ToText(),
             "Co-op, when you host: enemy health multipliers by party size (rows 2, 3, 4 players; normal / elite / boss). " +
             "Enemy damage stays as it is.");
@@ -308,9 +321,11 @@ public class Plugin : BaseUnityPlugin
         CoopRejoinSeconds = Config.Bind("Coop", "RejoinSeconds", 120f, new ConfigDescription(
             "Co-op: how long a player who lost the connection may come back to the run. Their game tries to join again meanwhile; after that each game plays on alone.",
             new AcceptableValueRange<float>(0f, 600f)));
+        CoopRejoinAfterCrash = Config.Bind("Coop", "RejoinAfterCrash", true, "Co-op: after a crash or a lost connection, a player may come back into the run until it ends: continue the saved run from the title screen, then press Rejoin the run in the Co-op window. The host's setting decides.");
         CoopRetrySeconds = Config.Bind("Coop", "RetrySeconds", 3f, new ConfigDescription(
             "Co-op: after the connection to the host is lost, the next try to join again starts this many seconds after the last one failed.",
             new AcceptableValueRange<float>(1f, 30f)));
+        FreezeStack = Config.Bind("General", "FreezeStack", true, "When the game stops for a while (a freeze), the session report also says where the game stood: the names of the code it was in. To read it, the game is paused for a moment.");
         CrashReports = Config.Bind("General", "CrashReports", true,
             "Keep a report of every game session in BepInEx\\DamageInsight\\CrashReports (the newest 20): errors with what happened " +
             "before them and whose code they were in (the game's, SkulInsight's or another mod's), a stuck black screen, a session " +

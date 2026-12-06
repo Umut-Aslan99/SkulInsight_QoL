@@ -137,6 +137,34 @@ internal sealed class DoorVotePanel
         }
     }
 
+    /// <summary>The way out of a room without doors (the Ghost of the Lands Between, ExitVote.cs): one "door" with the
+    /// NPC's own picture and the flag badge.</summary>
+    public void SetExit(SpriteRenderer source, int node)
+    {
+        Build();
+        if (_doorCount == 1 && _doors[0].Node == node && _doors[0].Source == source)
+            return;
+        _doorCount = 1;
+        _total = 0f;
+        for (int i = 0; i < _doors.Length; i++)
+        {
+            var view = _doors[i];
+            bool used = i == 0;
+            view.Root.gameObject.SetActive(used);
+            view.Chance.gameObject.SetActive(used);
+            view.Votes = 0;
+            view.BumpAt = double.NegativeInfinity;
+            view.Node = used ? node : Unset;
+            view.Source = used ? source : null;
+        }
+        var exit = _doors[0];
+        exit.Fitted = false;
+        Fit(exit, source != null && source.sprite != null ? source.sprite : PixelIcons.Get("door"));
+        var badge = PixelIcons.Get("flag");
+        exit.Badge.SetActive(badge != null);
+        exit.BadgeIcon.sprite = badge;
+    }
+
     /// <summary>
     /// Shows a door's sprite so that what is drawn of it fills the picture's box. A door's sprite is a wide,
     /// mostly empty sheet (in the first game run the door was a third of its box): the sprite's mesh hugs the

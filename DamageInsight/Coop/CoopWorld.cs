@@ -53,6 +53,9 @@ internal sealed class CoopWorld
     // Scene watchdog: the host's last "in a story scene", and since when this game's scene look outlasts it.
     private bool _hostInScene, _sentInScene;
     private double _sceneSince = -1;
+    // U3: the host's path replaced this stage's own one mid-stage (reload the room once); a rejoin's first look at
+    // where the host is.
+    private bool _reloadRoom, _rejoinChecked;
 
     public CoopWorld(CoopSession session, MonoBehaviour host, TeammateTags tags, bool rejoin = false)
     {
@@ -77,15 +80,20 @@ internal sealed class CoopWorld
         session.RegisterHandler(MessageType.NextMap, OnNextMap);
         session.RegisterHandler(MessageType.HostRoom, (m, r) =>
         {
-            _hostSpot = WorldMessages.ReadHostRoom(r, out _hostInScene, out _hostDarkMirrorLevel, out ulong runId);
+            var hostSpot = WorldMessages.ReadHostRoom(r, out _hostInScene, out _hostDarkMirrorLevel, out ulong runId);
+            _hostSpot = hostSpot;
             if (runId != 0)
+            {
                 s_runId = runId;
+                s_runIdSeed = hostSpot.Seed; // the run this id belongs to (RunIdSeed)
+            }
             KeepHostLevel();
         });
         session.RegisterHandler(MessageType.RoomReady, (m, r) => _barrier.Reached(m.FromSlot, WorldMessages.ReadRoomReady(r)));
         if (session.IsHost)
             session.SetRelay(MessageType.RoomReady);
         session.PlayerLeft += (p, _) => _barrier.Forget(p.Slot);
+        session.PlayerJoined += _ => ResendPath();
         _doors = new CoopDoors(session, this, tags);
     }
 
@@ -253,6 +261,31 @@ internal sealed class CoopWorld
         Plugin.Log.LogInfo($"[Coop] path of {StageName(stage)} sent ({data.Count} rooms)");
     }
 
+    /// <summary>
+    /// Host: a player came (or came back) in the middle of a stage: the stage's path again. Its first sending reached
+    /// only the games there at the time; a game that crashed and continued its saved run made the stage's path itself
+    /// (no session then), which can differ from the host's (each game's own unlocks): its rooms then were other maps
+    /// than the host's (U3, COOP_LOG 80 g).
+    /// </summary>
+    private void ResendPath()
+    {
+        if (!_session.IsHost || InCastle())
+            return;
+        if (Levels?.currentChapter?.currentStage is StageInfo stage && stage._path != null)
+            SendPath(stage);
+    }
+
+    /// <summary>The same maps at every node (by asset GUID).</summary>
+    private static bool SamePath((PathNode, PathNode)[] own, List<(PathNodeData, PathNodeData)> host)
+    {
+        if (own == null || own.Length != host.Count)
+            return false;
+        for (int i = 0; i < own.Length; i++)
+            if (ToData(own[i].Item1).Guid != host[i].Item1.Guid || ToData(own[i].Item2).Guid != host[i].Item2.Guid)
+                return false;
+        return true;
+    }
+
     private static PathNodeData ToData(PathNode node)
     {
         var data = new PathNodeData();
@@ -298,6 +331,15 @@ internal sealed class CoopWorld
         {
             current._path = path.Select(p => (FromData(p.Item1), FromData(p.Item2))).ToArray();
             Plugin.Log.LogInfo($"[Coop] path of {stage} replaced by the host's");
+        }
+        // REVIEW(fable): U3. In the middle of the stage (a game that continued its saved run after a crash made this
+        // path itself): the host's path, and the room this game stands in is loaded again from it (CheckInStep).
+        else if (current != null && StageName(current) == stage && Seed == seed && !SamePath(current._path, path))
+        {
+            current._path = path.Select(p => (FromData(p.Item1), FromData(p.Item2))).ToArray();
+            _reloadRoom = true;
+            Plugin.Log.LogWarning($"[Coop] path of {stage} differed from the host's in the middle of the stage: replaced, the room loads again");
+            CoopTrace.Write("path-replaced", CurrentRoom(), what: stage, amount: current.pathIndex);
         }
     }
 
@@ -426,6 +468,11 @@ internal sealed class CoopWorld
     /// Static: it outlives a session that broke and came back. 0 = none yet.
     /// </summary>
     internal static ulong RunId => s_runId;
+
+    /// <summary>The seed of the run <see cref="RunId"/> belongs to (the host's seed when it was sent). A game that
+    /// plays this seed now plays that run, also when it began the run with its own seed and was moved to the host's
+    /// (out of step, a late join): COOP_LOG 79 F3.</summary>
+    internal static int RunIdSeed => s_runIdSeed;
     private static ulong s_runId;
     private static int s_runIdSeed;
 
@@ -545,6 +592,30 @@ internal sealed class CoopWorld
         var own = OwnSpot();
         if (own == null)
             return;
+        // U3: a rejoin from the window ("Rejoin the run") into a run the host has ended (its castle) or left for a new
+        // one: no catch-up into the castle or the other run (J); the rejoin ends and this game plays on alone.
+        if (!_rejoinChecked && _hostSpot is { } hostNow && CoopRuntime.Instance is { InRejoinSession: true } runtime)
+        {
+            _rejoinChecked = true;
+            if (!own.Value.Castle && (hostNow.Castle || hostNow.Seed != own.Value.Seed))
+            {
+                CoopTrace.Write("rejoin-run-over", what: $"{own} / host {hostNow}");
+                runtime.RejoinRunOver(hostNow.ToString());
+                return;
+            }
+        }
+        // the host's path replaced this stage's own one: the room this game stands in loads again from it (once)
+        if (_reloadRoom && _hostSpot is { Castle: false } spot && !Busy && RoomLoaded)
+        {
+            _reloadRoom = false;
+            if (spot.SameRoom(own.Value))
+            {
+                CoopTrace.Write("path-reload", CurrentRoom(), what: spot.ToString());
+                _catchUp.Jumped(spot);
+                _host.StartCoroutine(CJump(spot, own.Value));
+                return;
+            }
+        }
         bool doorFromHere = false;
         if (_maps.Count > 0)
         {

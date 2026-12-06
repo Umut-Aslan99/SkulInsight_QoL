@@ -76,16 +76,15 @@ public static class CoopRunPages
             if (row.Slot == c.Self)
                 sb.Append($" <color={RunPages.DimColor}>({Loc.T("you")})</color>");
             sb.Append('\n');
-            if (row.Skulls.Count + row.Essences.Count > 0)
+            var run = c.Part(row.Slot)?.Run;
+            if (run != null)
+                RunPages.BuildBlock(sb, run, look); // every skull, item and inscription with icons (COOP_LOG 80 n)
+            else if (row.Skulls.Count + row.Essences.Count > 0)
                 sb.Append(PageBlocks.Icons(row.Skulls.Concat(row.Essences).Select(g => ("codex:" + g.Id, look.HasPage(g.Id) ? g.Id : ""))));
             if (row.NoPart)
                 sb.Append($"<color={RunPages.DimColor}>{Loc.T("Their numbers didn't come in (an older version, or they left early).")}</color>\n");
             else
-            {
                 sb.Append(Loc.F("Damage {0} ({1} %) · taken {2} · kills {3}", RunPages.N(row.Dealt), row.Percent, RunPages.N(row.Taken), RunPages.N(row.Kills))).Append('\n');
-                if (row.Inscriptions.Count > 0)
-                    sb.Append($"<color={RunPages.DimColor}>{string.Join(" · ", row.Inscriptions.Select(g => g.Name + " " + g.Step))}</color>\n");
-            }
             sb.Append(Loc.F("Went down {0} times · revived others {1} times · was revived {2} times", row.Downs, row.Revives, row.Revived)).Append('\n');
             if (row.Left)
                 sb.Append($"<color={RunPages.DimColor}>{Loc.F("Left the run in room {0}.", row.LeftRoom + 1)}</color>\n");

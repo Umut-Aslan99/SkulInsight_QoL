@@ -301,6 +301,24 @@ public static class RunPages
         if (top.Count + items.Count > 0)
         {
             sb.Append(PageBlocks.Section(Loc.T("Build"), "inscription:Mutation"));
+            BuildBlock(sb, r, look);
+        }
+
+        sb.Append(PageBlocks.Section(Loc.T("Numbers"), "inscription:Arms"));
+        AppendNumbers(sb, r, look);
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// A run's build as icons and lines: skulls (held first), quintessence, dark abilities and fragment, then every
+    /// item, each a clickable icon; the skulls' skills, the fragment and the inscriptions with their counts. The run
+    /// page's Build section and each player of a co-op run's Party tab (Umut 2026-12-06: "it doesnt show all items
+    /// and icons", COOP_LOG 80 n).
+    /// </summary>
+    public static void BuildBlock(StringBuilder sb, RunRecord r, RunLookup look)
+    {
+        var (top, items) = Gear(r);
+        {
             if (top.Count > 0)
                 sb.Append(PageBlocks.Icons(top.Select(g => ("codex:" + g.Id, look.HasPage(g.Id) ? g.Id : ""))));
             if (items.Count > 0)
@@ -320,8 +338,11 @@ public static class RunPages
                     $"{Ref("inscription:" + g.Id, g.Name, look)} {g.Value}" +
                     (g.Extra == "tuned" ? $" <color={DeathColor}><b>{Loc.T("Tuned")}</b></color>" : "")))).Append('\n');
         }
+    }
 
-        sb.Append(PageBlocks.Section(Loc.T("Numbers"), "inscription:Arms"));
+    /// <summary>The run page's numbers, its stats at the end and its dates (after the Numbers heading).</summary>
+    private static void AppendNumbers(StringBuilder sb, RunRecord r, RunLookup look)
+    {
         var pairs = new List<(string label, string value)>
         {
             (Loc.T("Run time"), Time(r.PlaySeconds)),
@@ -362,7 +383,6 @@ public static class RunPages
         }
         sb.Append(PageBlocks.Close());
         sb.Append($"<color={DimColor}>{Loc.F("Started {0}", Date(r.Started))}{(r.Ended != default ? "  ·  " + Loc.F("ended {0}", Date(r.Ended)) : "")}</color>");
-        return sb.ToString();
     }
 
     /// <summary>The stats kept at the run's end, like the You page shows them (the game's names where it has them).</summary>

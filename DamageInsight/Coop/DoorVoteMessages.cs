@@ -14,6 +14,14 @@ public enum DoorVoteMessageKind : byte
     /// <summary>A player to the host: "my doors in this room are open" (the game opens a player's doors once their
     /// room reward is taken, or at once when the room has none): this player no longer holds up the vote.</summary>
     Ready = 3,
+
+    /// <summary>A player takes their pick back (COOP_LOG 79 C1, Umut's U11).</summary>
+    Withdraw = 4,
+
+    /// <summary>Host to everyone: a scene that takes everyone on waits for the players still taking the reward lying
+    /// in the room (RewardHold.cs, COOP_LOG 80 C2, Umut's U9): GateSeconds = the wait left (below 0: it is over),
+    /// ReadyMask = who is still busy. Older games read an unknown kind and skip it.</summary>
+    Hold = 5,
 }
 
 /// <summary>
@@ -60,6 +68,12 @@ public struct DoorVoteMessage
 
     public static DoorVoteMessage Done(uint room) =>
         new() { Kind = DoorVoteMessageKind.Ready, Room = room, Door = -1, SecondsLeft = -1f, GateSeconds = -1f };
+
+    public static DoorVoteMessage Held(uint room, float secondsLeft, int busyMask) =>
+        new() { Kind = DoorVoteMessageKind.Hold, Room = room, Door = -1, SecondsLeft = -1f, GateSeconds = secondsLeft, ReadyMask = busyMask & AllReady };
+
+    public static DoorVoteMessage Withdraw(uint room) =>
+        new() { Kind = DoorVoteMessageKind.Withdraw, Room = room, Door = -1, SecondsLeft = -1f, GateSeconds = -1f };
 
     public static DoorVoteMessage Press(uint room, int door) =>
         new() { Kind = DoorVoteMessageKind.Vote, Room = room, Door = door, SecondsLeft = -1f, GateSeconds = -1f };
@@ -109,8 +123,14 @@ public static class DoorVoteMessages
             w.WriteByte((byte)Math.Max(0, Math.Min(255, m.Door)));
             return;
         }
-        if (m.Kind == DoorVoteMessageKind.Ready)
+        if (m.Kind is DoorVoteMessageKind.Ready or DoorVoteMessageKind.Withdraw)
             return;
+        if (m.Kind == DoorVoteMessageKind.Hold)
+        {
+            w.WriteUInt16(Tenths(m.GateSeconds));
+            w.WriteByte((byte)(m.ReadyMask & DoorVoteMessage.AllReady));
+            return;
+        }
         for (int slot = 0; slot < PartyState.MaxPlayers; slot++)
             w.WriteSByte((sbyte)Math.Max(-1, Math.Min(DoorVote.MaxDoors - 1, m.VoteOf(slot))));
         w.WriteUInt16(Tenths(m.SecondsLeft));
@@ -136,8 +156,17 @@ public static class DoorVoteMessages
         m.Room = r.ReadUInt32();
         m.SecondsLeft = m.GateSeconds = -1f;
         m.Door = -1;
-        if (m.Kind == DoorVoteMessageKind.Ready)
+        if (m.Kind is DoorVoteMessageKind.Ready or DoorVoteMessageKind.Withdraw)
             return true;
+        if (m.Kind == DoorVoteMessageKind.Hold)
+        {
+            if (r.Remaining < 3)
+                return false;
+            ushort left = r.ReadUInt16();
+            m.GateSeconds = left == NoCountdown ? -1f : left / 10f;
+            m.ReadyMask = r.ReadByte() & DoorVoteMessage.AllReady;
+            return true;
+        }
         if (m.Kind == DoorVoteMessageKind.Vote)
         {
             if (r.Remaining < 1)

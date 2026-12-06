@@ -32,7 +32,7 @@ internal static class TeammateLook
         public Character Copy;
         /// <summary>The copy itself (outline + opacity), or a thing of a copy: its summon, its quintessence's
         /// character, its Gravedigger spirit (opacity only; Umut 2026-11-21: all of a friend's things at 75 %).</summary>
-        public bool IsCopy, Belongs;
+        public bool IsCopy, Belongs, IsOwn;
         public float NextCheck;
         public int Slot = -1;
         public SpriteRenderer Renderer;
@@ -73,10 +73,16 @@ internal static class TeammateLook
         {
             look.NextCheck = now + 0.5f;
             look.IsCopy = CoopCopies.IsCopy(look.Copy);
+            look.IsOwn = look.Copy == Singletons.Singleton<Services.Service>.Instance?.levelManager?.player;
             bool belongs = look.IsCopy || CoopCopies.BelongsToCopy(look.Copy);
             if (look.Belongs && !belongs)
                 LetGo(look); // a pooled summon now someone else's
             look.Belongs = belongs;
+        }
+        if (look.IsOwn)
+        {
+            OwnOutline(stack.mainRenderer);
+            return;
         }
         if (!look.Belongs)
             return;
@@ -122,6 +128,43 @@ internal static class TeammateLook
         }
         fade.Written = a;
     }
+
+    // ------------------------------------------------------------------ this game's own character
+
+    /// <summary>How thick the own outline is (the shader's outline size; teammates have 1).</summary>
+    public const float OwnOutlineSize = 2f;
+
+    /// <summary>
+    /// Where am I (COOP_LOG 80 m; Umut 2026-12-06: "Sometimes i lose track of myself ... a fatter outline around the
+    /// own character with a very visible color"): with teammates on screen this game's own character gets a thick
+    /// outline in the marker colour (settings Coop/OwnOutline, Coop/OwnColor). The game's own outline (a flash, a
+    /// status) wins, as for teammates.
+    /// </summary>
+    private static void OwnOutline(SpriteRenderer renderer)
+    {
+        if (renderer == null || Plugin.CoopOwnOutline?.Value == false)
+            return;
+        renderer.GetPropertyBlock(Block);
+        if (Block.GetFloat(OutlineEnabled) >= 0.5f)
+            return;
+        var color = OwnColor() * OutlineBrightness;
+        color.a = 1f;
+        Block.SetFloat(OutlineEnabled, 1f);
+        Block.SetColor(OutlineColor, color);
+        Block.SetFloat(OutlineSize, OwnOutlineSize);
+        Block.SetFloat(AlphaThreshold, 0.01f);
+        renderer.SetPropertyBlock(Block);
+    }
+
+    /// <summary>The colour of this game's own outline and arrow (setting Coop/OwnColor).</summary>
+    internal static Color OwnColor() => (Plugin.CoopOwnColor?.Value ?? "Green") switch
+    {
+        "White" => Color.white,
+        "Cyan" => new Color(0.25f, 0.95f, 1f),
+        "Yellow" => new Color(1f, 0.93f, 0.15f),
+        "Player" => TeammateTags.ColorOf(CoopRuntime.Instance?.LocalSlot ?? 0),
+        _ => new Color(0.2f, 1f, 0.25f), // a bright green, as in Umut's drawing
+    };
 
     private static void PruneFades()
     {

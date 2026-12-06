@@ -41,6 +41,10 @@ public sealed class CrashReporter : MonoBehaviour
     }
 
     private static SessionReport _report;
+
+    /// <summary>This session's report file (null before it exists): the run logs remember it for a run the game never
+    /// finished, which goes out at the next start with this report and its freeze verdict (COOP_LOG 79 A2).</summary>
+    internal static string CurrentReportPath => _report?.FilePath;
     public static string Folder => ModData.Folder("CrashReports");
 
     private static ErrorClassifier _classifier;

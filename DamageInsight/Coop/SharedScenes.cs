@@ -134,6 +134,12 @@ internal sealed class SharedScenes : IDisposable
         {
             if (t.GetComponent<Level.Npc.Arachne>() != null || t.GetComponent<Level.Npc.FieldNpcs.FieldNpc>() != null)
                 return true;
+            // the Dark Mirror's Watch Fire (LandsBetween: InteractionInvoker + ACutScene + OpenUpgradePanel) opens THIS
+            // game's dark ability shop. Shared as a story, a client's press asked the host, whose game opened the shop
+            // for the host only (Umut 2026-12-05, U7: "only the host can open the dark ability choice"). Now each player
+            // opens their own and picks their own (COOP_LOG 80 C3).
+            if (t.GetComponent<Runnables.OpenUpgradePanel>() != null)
+                return true;
             foreach (var component in t.GetComponents<MonoBehaviour>())
                 if (component != null && component.GetType().Namespace == "Hardmode.Darktech")
                     return true;
@@ -141,6 +147,20 @@ internal sealed class SharedScenes : IDisposable
                 break;
         }
         return false;
+    }
+
+    /// <summary>
+    /// A room's logic scene shared like a story (COOP_LOG 80 p): the Essence Sanctuary's machines. A press runs the
+    /// machine's scene (sound, effect, animation, its state to Destroyed); each game ran only its own player's, so the
+    /// room's Clear (every machine destroyed, the altar's shield opens) came only where all were pressed by one player.
+    /// Shared, a press by any player counts on every game, and everyone's altar opens.
+    /// </summary>
+    internal static bool IsSharedLogic(ACutScene scene)
+    {
+        if (scene == null || !scene.name.StartsWith("Machinary", StringComparison.Ordinal))
+            return false;
+        var map = scene.GetComponentInParent<Map>();
+        return map != null && map.GetComponentInChildren<Level.EssenceSanctuary.Area>(true) != null;
     }
 
     /// <summary>The last scene with talk that started on this game: personal (each player's own, or not shared at
@@ -203,7 +223,124 @@ internal sealed class SharedScenes : IDisposable
     private static bool InCastle() =>
         Singletons.Singleton<Services.Service>.Instance?.levelManager?.currentChapter?.type == Chapter.Type.Castle;
 
-    private const byte Start = 0, Ask = 1, YourOwn = 2, Line = 3;
+    private const byte Start = 0, Ask = 1, YourOwn = 2, Line = 3, RunAsk = 4, RunStart = 5;
+
+    // ------------------------------------------------------------------ shared runnables
+
+    /// <summary>A runnable's name on every game: its path below the map, its type and its number among those.</summary>
+    internal static string RunKeyOf(Runnables.Runnable run, Map map)
+    {
+        if (run == null || map == null || !run.transform.IsChildOf(map.transform))
+            return null;
+        string path = RemoteAvatar.PathOf(run.transform, map.transform) + "|" + run.GetType().Name;
+        int number = 0;
+        foreach (var other in map.GetComponentsInChildren<Runnables.Runnable>(true))
+        {
+            if (other == run)
+                return path + "#" + number;
+            if (other.GetType() == run.GetType() && RemoteAvatar.PathOf(other.transform, map.transform) == path.Substring(0, path.LastIndexOf('|')))
+                number++;
+        }
+        return null;
+    }
+
+    private static Runnables.Runnable FindRun(Map map, string key)
+    {
+        if (map == null)
+            return null;
+        var seen = new Dictionary<string, int>(StringComparer.Ordinal); // one pass: the same numbering as RunKeyOf
+        foreach (var run in map.GetComponentsInChildren<Runnables.Runnable>(true))
+        {
+            string path = RemoteAvatar.PathOf(run.transform, map.transform) + "|" + run.GetType().Name;
+            seen.TryGetValue(path, out int number);
+            seen[path] = number + 1;
+            if (path + "#" + number == key)
+                return run;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// A room's runnable shared like a scene, once per room (COOP_LOG 80 p: the Essence Sanctuary's Event Start, which
+    /// the boy's "accept" runs on the accepting player's game only). The host runs it and tells everyone; a client
+    /// asks the host and runs it on the host's word. True: run it here now.
+    /// </summary>
+    internal bool RunnableStarting(Runnables.Runnable run)
+    {
+        if (!Active || _applying || InCastle())
+            return true;
+        uint room = CoopWorld.CurrentRoom();
+        string key = room == 0 ? null : RunKeyOf(run, Map.Instance);
+        if (key == null)
+            return true;
+        string id = room.ToString("x8") + ":run:" + key;
+        if (_started.Count > 200)
+            _started.Clear();
+        if (_session.IsHost)
+        {
+            if (!_started.Add(id))
+            {
+                CoopTrace.Write("run-twice", room, what: key);
+                return false;
+            }
+            Write(room, key, RunStart);
+            _session.Broadcast(MessageType.CutScene, _writer, Delivery.Reliable);
+            CoopTrace.Write("run-sent", room, what: key);
+            return true;
+        }
+        if (_started.Contains(id))
+            return false;
+        if (_asked.Add(id))
+        {
+            Write(room, key, RunAsk);
+            _session.Send(0, MessageType.CutScene, _writer, Delivery.Reliable);
+            CoopTrace.Write("run-asked", room, what: key);
+        }
+        return false;
+    }
+
+    private void OnRunMessage(GameMessage message, uint room, byte what, string key)
+    {
+        var run = room == CoopWorld.CurrentRoom() ? FindRun(Map.Instance, key) : null;
+        if (what == RunAsk)
+        {
+            if (!_session.IsHost)
+                return;
+            if (run == null)
+            {
+                // the host is somewhere else: that client runs its own (its player's state already moved on)
+                Write(room, key, RunStart);
+                _session.Send(message.FromSlot, MessageType.CutScene, _writer, Delivery.Reliable);
+                CoopTrace.Write("run-not-found", room, what: key, slot: message.FromSlot);
+                return;
+            }
+            CoopTrace.Write("run-asked-for", room, what: key, slot: message.FromSlot);
+            run.Run(); // RunnableStarting: the host's start for everyone
+            return;
+        }
+        if (_session.IsHost || message.FromSlot != 0)
+            return;
+        string id = room.ToString("x8") + ":run:" + key;
+        if (run == null || !_started.Add(id))
+        {
+            CoopTrace.Write(run == null ? "run-not-found" : "run-twice", room, what: key);
+            return;
+        }
+        _applying = true;
+        try
+        {
+            run.Run();
+            CoopTrace.Write("run-played", room, what: key);
+        }
+        catch (Exception e)
+        {
+            Plugin.Log.LogWarning($"[Coop] the host's {key} didn't run here: {e.Message}");
+        }
+        finally
+        {
+            _applying = false;
+        }
+    }
 
     private static ACutScene Find(Map map, string key)
     {
@@ -385,7 +522,7 @@ internal sealed class SharedScenes : IDisposable
     /// <summary>A scene is about to start on this game; false: not now (a client waits for the host's word).</summary>
     private bool Starting(ACutScene scene)
     {
-        if (!Active || _applying || InCastle() || !IsStory(scene))
+        if (!Active || _applying || InCastle() || !(IsStory(scene) || IsSharedLogic(scene)))
         {
             NoteTalk(scene, personal: !_applying); // the host's scene played here on its word is a shared one
             if (Active && !_applying && Talks(scene) && IsPersonal(scene))
@@ -405,6 +542,9 @@ internal sealed class SharedScenes : IDisposable
             _started.Clear();
         if (_session.IsHost)
         {
+            // a scene that would take everyone on waits for the players still taking the room's reward (RewardHold.cs)
+            if (CoopDoors.Current?.HoldScene(room, key, scene) == true)
+                return false;
             if (Twice(id, Time.unscaledTime))
             {
                 CoopTrace.Write("scene-twice", room, what: key);
@@ -412,7 +552,8 @@ internal sealed class SharedScenes : IDisposable
             }
             Started(id, Time.unscaledTime);
             _started.Add(id);
-            BeginTalk(room, key);
+            if (Talks(scene))
+                BeginTalk(room, key); // (a machine's press has no lines: no shared-line window after it)
             NoteTalk(scene, personal: false);
             Write(room, key, Start);
             _session.Broadcast(MessageType.CutScene, _writer, Delivery.Reliable);
@@ -453,6 +594,11 @@ internal sealed class SharedScenes : IDisposable
         if (what == Line)
         {
             OnLine(room, key, payload.ReadUInt16(), message.FromSlot);
+            return;
+        }
+        if (what == RunAsk || what == RunStart)
+        {
+            OnRunMessage(message, room, what, key);
             return;
         }
         if (what == Ask)
@@ -516,7 +662,8 @@ internal sealed class SharedScenes : IDisposable
             }
             _started.Add(room.ToString("x8") + ":" + key);
             Started(room.ToString("x8") + ":" + key, Time.unscaledTime);
-            BeginTalk(room, key);
+            if (Talks(scene))
+                BeginTalk(room, key);
             _applying = true;
             try
             {

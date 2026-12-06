@@ -18,6 +18,7 @@ internal sealed partial class EnemySync
     private string _lastCensus = "";
     private uint _censusWarnedRoom;
     private static readonly List<Character> CensusBuffer = new();
+    private static readonly HashSet<(uint, string)> UnboundTraced = new(); // unbound-origin rows, once per room and name
 
     private void Census(double now)
     {
@@ -44,6 +45,11 @@ internal sealed partial class EnemySync
             unboundCount++;
             string name = CoopTrace.NameOf(c) + (c.type == Character.Type.TrashMob ? "" : " [" + c.type + "]");
             unbound[name] = unbound.TryGetValue(name, out int n) ? n + 1 : 1;
+            // where an unshared one sits in the map (once per room and name): the Essence Sanctuary's patrols and the
+            // boss room's helpers took a prefab hunt to place (COOP_LOG 79 A4 / U12)
+            if (CoopTrace.On && UnboundTraced.Count < 400 && UnboundTraced.Add((_room, name)))
+                CoopTrace.Write("unbound-origin", _room, name: name,
+                    what: RemoteAvatar.PathOf(c.transform, _map.transform) + (c.GetComponent<Characters.Monsters.Monster>() != null ? " (pooled)" : ""));
         }
         CensusBuffer.Clear();
         string names = string.Join(", ", unbound.OrderByDescending(p => p.Value).Take(8)

@@ -900,6 +900,101 @@ public class CoopSessionTests
         Assert.Equal(1, later.LocalSlot);
     }
 
+    // ---- back into the run after a crash (COOP_LOG 80 g, U3) ---------------------------------------------------
+
+    private static SessionOptions InRun(string name, ulong id, int? seed)
+    {
+        var options = Rig.Options(name, id);
+        options.RunSeed = () => seed;
+        return options;
+    }
+
+    [Fact]
+    public void A_crashed_player_comes_back_into_the_run_after_the_rejoin_window_only_from_that_run()
+    {
+        // Umut's U3: a game that crashed restarts and continues its saved run in a minute or two: past the window.
+        var host = RejoinHost(window: 30);
+        host.RunSeed = () => 77;
+        host.KeepRunPlaces = true;
+        var rig = new Rig(host);
+        var notes = new List<string>();
+        rig.Host.Log += notes.Add;
+        var ann = rig.Join("Ann", 11);
+        rig.Join("Ben", 22);
+        rig.Run(1);
+        rig.Host.AcceptingPlayers = false; // the run is on
+        rig.Frozen.Add(ann); // Ann's game crashes
+        rig.Run(10.5);
+        Assert.True(rig.Host.IsReserved(1));
+        Assert.Equal(1, rig.Host.RunPlaceOf(11));
+        rig.Run(31);
+        Assert.False(rig.Host.IsReserved(1)); // the window is over, the place in the run is not
+        Assert.Equal(1, rig.Host.RunPlaceOf(11));
+        Assert.Equal(RejectReason.NotAccepting, Joined(rig, "Ann", InRun("Ann", 11, null)).Rejection); // from a castle
+        Assert.Equal(RejectReason.NotAccepting, Joined(rig, "Ann", InRun("Ann", 11, 5)).Rejection);    // another run
+        Assert.Equal(RejectReason.NotAccepting, Joined(rig, "Dan", InRun("Dan", 44, 77)).Rejection);   // no place
+        var back = Joined(rig, "Ann", InRun("Ann", 11, 77)); // her continued save: the same run
+        Assert.Equal(SessionState.Active, back.State);
+        Assert.Equal(1, back.LocalSlot);
+        Assert.Equal(-1, rig.Host.RunPlaceOf(11)); // back: a new drop gives a new place
+        Assert.Equal("0:Host,1:Ann,2:Ben", Names(rig.Host));
+        Assert.Contains(notes, n => n.Contains("Ann came back into the run in slot 1"));
+    }
+
+    [Fact]
+    public void Only_a_broken_line_during_a_run_keeps_a_place_and_the_castle_forgets_the_places()
+    {
+        var host = RejoinHost(window: 0); // no kept slots at all: only the places in the run
+        host.RunSeed = () => 77;
+        host.KeepRunPlaces = true;
+        var rig = new Rig(host);
+        var ann = rig.Join("Ann", 11);
+        var ben = rig.Join("Ben", 22);
+        var cat = rig.Join("Cat", 33);
+        rig.Run(1);
+        rig.Frozen.Add(cat); // a broken line in the castle: the castle lets everyone in anyway
+        rig.Run(10.5);
+        Assert.Equal(-1, rig.Host.RunPlaceOf(33));
+        rig.Host.AcceptingPlayers = false; // the run is on
+        ann.Leave(); // on purpose: no place
+        rig.Run(0.2);
+        Assert.Equal(-1, rig.Host.RunPlaceOf(11));
+        Assert.Equal(RejectReason.NotAccepting, Joined(rig, "Ann", InRun("Ann", 11, 77)).Rejection);
+        rig.Frozen.Add(ben);
+        rig.Run(10.5);
+        Assert.Equal(2, rig.Host.RunPlaceOf(22));
+        rig.Host.AcceptingPlayers = true; // the host is back in its castle: the run is over
+        rig.Host.AcceptingPlayers = false; // a new run with the same seed number
+        Assert.Equal(-1, rig.Host.RunPlaceOf(22));
+        Assert.Equal(RejectReason.NotAccepting, Joined(rig, "Ben", InRun("Ben", 22, 77)).Rejection);
+    }
+
+    [Fact]
+    public void Without_the_setting_a_crashed_player_stays_out_after_the_window()
+    {
+        var host = RejoinHost(window: 0);
+        host.RunSeed = () => 77;
+        host.KeepRunPlaces = false;
+        var rig = new Rig(host);
+        var ann = rig.Join("Ann", 11);
+        rig.Run(1);
+        rig.Host.AcceptingPlayers = false;
+        rig.Frozen.Add(ann);
+        rig.Run(10.5);
+        Assert.Equal(-1, rig.Host.RunPlaceOf(11));
+        Assert.Equal(RejectReason.NotAccepting, Joined(rig, "Ann", InRun("Ann", 11, 77)).Rejection);
+    }
+
+    [Fact]
+    public void Back_into_the_run_rule_wants_a_game_in_that_very_run()
+    {
+        Assert.True(CoopSession.BackIntoTheRun(77, true, true, 77));
+        Assert.False(CoopSession.BackIntoTheRun(null, true, true, 77)); // the host doesn't know its run
+        Assert.False(CoopSession.BackIntoTheRun(77, false, false, 0));  // an older game's Hello
+        Assert.False(CoopSession.BackIntoTheRun(77, true, false, 0));   // from a castle
+        Assert.False(CoopSession.BackIntoTheRun(77, true, true, 76));   // from another run
+    }
+
     private static CoopSession Joined(Rig rig, string name, SessionOptions options)
     {
         var s = rig.Join(name, options.PlayerId, options);

@@ -202,6 +202,46 @@ internal sealed class TeammateTags
         }
     }
 
+    private Image _ownArrow;
+
+    /// <summary>
+    /// The arrow over this game's own character (COOP_LOG 80 m; Umut 2026-12-06, his drawing: a green arrow pointing
+    /// down at the head, "always following"): drawn with the tags (hidden under the game's menus like them), bobbing
+    /// a little, in the marker colour (TeammateLook.OwnColor). Null player: off (no teammate here, setting off).
+    /// </summary>
+    public void Own(Characters.Character player)
+    {
+        if (player == null || Plugin.CoopOwnArrow?.Value == false)
+        {
+            if (_ownArrow != null)
+                _ownArrow.gameObject.SetActive(false);
+            return;
+        }
+        EnsureCanvas();
+        Cover();
+        if (_ownArrow == null)
+        {
+            _ownArrow = UiKit.Image("Own arrow", _world, Color.white, PixelIcons.Get("arrow"));
+            _ownArrow.raycastTarget = false;
+            var rect = _ownArrow.rectTransform;
+            rect.anchorMin = rect.anchorMax = Vector2.zero;
+            rect.pivot = new Vector2(0.5f, 0f);
+            rect.sizeDelta = new Vector2(OwnArrowSize, OwnArrowSize);
+        }
+        if (!Spot(player, out var at, out bool off, out _) || off)
+        {
+            _ownArrow.gameObject.SetActive(false);
+            return;
+        }
+        _ownArrow.gameObject.SetActive(true);
+        _ownArrow.color = TeammateLook.OwnColor();
+        float bob = 5f * Mathf.Sin(Time.unscaledTime * 4f);
+        _ownArrow.rectTransform.anchoredPosition = at + new Vector2(0f, 4f + bob);
+    }
+
+    /// <summary>The arrow's size on the canvas (11 pixels of pixel art; 33 was too small in the bot pictures).</summary>
+    internal const float OwnArrowSize = 48f;
+
     /// <summary>A tag's height above its spot: what stands over a head starts above this.</summary>
     internal const float TagHeight = 34f;
 
